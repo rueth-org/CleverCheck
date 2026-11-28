@@ -34,14 +34,14 @@ struct LocationEditor: View {
                 Text("- none -").tag(nil as String?)
                 // Use the provider's name as the identifier (String is Hashable). Using `\.self` fails
                 // because `PowerPriceAPIProtocol` is a protocol existential and isn't Hashable/Identifiable.
-                ForEach(EnergyDataService.shared.availableProviders, id: \.name) { service in
+                ForEach(PowerPriceDataService.shared.availableProviders, id: \.name) { service in
                     Text(service.name).tag(service.name as String?)
                 }
             }
             
             // If the power price service is selected, show the region picker
             if let powerPriceServiceName {
-                if let providerType = EnergyDataService.shared.findProviderType(named: powerPriceServiceName) {
+                if let providerType = PowerPriceDataService.shared.findProviderType(named: powerPriceServiceName) {
                     // instantiate the provider type to read its instance property `regions`
                     Picker("Power Price Region", selection: $powerPriceRegion) {
                         Text("- none -").tag(nil as String?)

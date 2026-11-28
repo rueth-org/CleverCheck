@@ -9,7 +9,7 @@ import Foundation
 
 /// Service responsible for retrieving energy data (day-ahead prices) from a remote JSON repository
 /// or, if missing, delegating to the configured PowerPriceAPI implementation and caching the result.
-final class EnergyDataService {
+final class PowerPriceDataService {
     enum EnergyDataError: Error {
         case missingServiceName
         case noRelatedHomeConsumption
@@ -67,10 +67,10 @@ final class EnergyDataService {
     }
     
     /// Shared singleton instance
-    static let shared = EnergyDataService()
+    static let shared = PowerPriceDataService()
     
     // The API client
-    private var apiClient: APIClient
+    private var apiClient: PowerPriceAPIClient
 
     private let mysqlDatetimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -86,7 +86,7 @@ final class EnergyDataService {
     // Prevent external instantiation
     private init() {
         do {
-            self.apiClient = try APIClient(
+            self.apiClient = try PowerPriceAPIClient(
                 baseUrlString: "https://energydata.rueth.info/api.php/records",
                 apiKey: Secrets.energyDataApiKey
             )
@@ -385,12 +385,12 @@ final class EnergyDataService {
         
         // Filter entries later or equal than from
         if let from = from {
-            queryItems.append(URLQueryItem(name: "filter", value: "time_utc,ge,\(EnergyDataService.shared.dateToMysqlDatetime(from))"))
+            queryItems.append(URLQueryItem(name: "filter", value: "time_utc,ge,\(PowerPriceDataService.shared.dateToMysqlDatetime(from))"))
         }
         
         // Filter entries earlier or equal than to
         if let to = to {
-            queryItems.append(URLQueryItem(name: "filter", value: "time_utc,le,\(EnergyDataService.shared.dateToMysqlDatetime(to))"))
+            queryItems.append(URLQueryItem(name: "filter", value: "time_utc,le,\(PowerPriceDataService.shared.dateToMysqlDatetime(to))"))
         }
         
         return queryItems
@@ -507,11 +507,11 @@ final class EnergyDataService {
     }
 }
 
-extension EnergyDataService.PowerPriceDBEntry {
+extension PowerPriceDataService.PowerPriceDBEntry {
     init(from price: PowerPrice) {
         self.serviceName = price.serviceName
         self.region = price.region
-        self.timeUTC = EnergyDataService.shared.dateToMysqlDatetime(price.timeUTC)
+        self.timeUTC = PowerPriceDataService.shared.dateToMysqlDatetime(price.timeUTC)
         self.resolutionMinutes = price.granularity.resolutionMinutes
         self.priceKwh = price.pricePerKWh.amount
         self.currency = price.pricePerKWh.currency
@@ -519,9 +519,9 @@ extension EnergyDataService.PowerPriceDBEntry {
 }
 
 extension PowerPrice {
-    fileprivate init(from dbEntry: EnergyDataService.PowerPriceDBEntry) throws {
-        guard let date = EnergyDataService.shared.mysqlDatetimeToDate(dbEntry.timeUTC) else {
-            throw EnergyDataService.EnergyDataError.cannotDetermineTime(dbEntry.timeUTC)
+    fileprivate init(from dbEntry: PowerPriceDataService.PowerPriceDBEntry) throws {
+        guard let date = PowerPriceDataService.shared.mysqlDatetimeToDate(dbEntry.timeUTC) else {
+            throw PowerPriceDataService.EnergyDataError.cannotDetermineTime(dbEntry.timeUTC)
         }
         
         self.serviceName = dbEntry.serviceName
@@ -534,13 +534,13 @@ extension PowerPrice {
 }
 
 extension PublicSeasonalPrice {
-    fileprivate init(from seasonalPrice: EnergyDataService.SeasonalPriceDBEntry) throws {
-        guard let validFrom = EnergyDataService.shared.mysqlDatetimeToDate(seasonalPrice.validFrom) else {
-            throw EnergyDataService.EnergyDataError.cannotDetermineTime(seasonalPrice.validFrom)
+    fileprivate init(from seasonalPrice: PowerPriceDataService.SeasonalPriceDBEntry) throws {
+        guard let validFrom = PowerPriceDataService.shared.mysqlDatetimeToDate(seasonalPrice.validFrom) else {
+            throw PowerPriceDataService.EnergyDataError.cannotDetermineTime(seasonalPrice.validFrom)
         }
         
-        guard let validTo = EnergyDataService.shared.mysqlDatetimeToDate(seasonalPrice.validTo) else {
-            throw EnergyDataService.EnergyDataError.cannotDetermineTime(seasonalPrice.validTo)
+        guard let validTo = PowerPriceDataService.shared.mysqlDatetimeToDate(seasonalPrice.validTo) else {
+            throw PowerPriceDataService.EnergyDataError.cannotDetermineTime(seasonalPrice.validTo)
         }
         
         self.name = seasonalPrice.name

@@ -113,12 +113,12 @@ final class HomeConsumption: Comparable {
             resolutionMinutes: Int
         ) async throws -> [Date: (fixed: [String: Cost], variable: [String: Cost])] {
             guard let location = homeConsumption.associatedLocation else {
-                throw EnergyDataService.EnergyDataError.noLocation
+                throw PowerPriceDataService.EnergyDataError.noLocation
             }
 
             let totalDuration = homeConsumption.validUntil.timeIntervalSince(homeConsumption.validFrom)
             guard totalDuration > 0 else {
-                throw EnergyDataService.EnergyDataError.cannotDetermineDuration
+                throw PowerPriceDataService.EnergyDataError.cannotDetermineDuration
             }
 
             guard let priceElements = homeConsumption.priceElements else {
@@ -136,7 +136,7 @@ final class HomeConsumption: Comparable {
                 if case .byConsumption(_) = $0.type { return true } else { return false }
             }
 
-            let energyDataService = EnergyDataService.shared
+            let energyDataService = PowerPriceDataService.shared
             let energyPrices = try await energyDataService.dayAheadPrices(for: location, from: startTime, to: endTime)
 
             let intervalSeconds = 60 * Double(resolutionMinutes)
@@ -170,7 +170,7 @@ final class HomeConsumption: Comparable {
                 }) {
                     variableEntries[NSLocalizedString("Power Price", comment: "")] = price.pricePerKWh.converted(to: currency) ?? price.pricePerKWh
                 } else {
-                    throw EnergyDataService.EnergyDataError.notFound("No energy price found for time \(currentTime)")
+                    throw PowerPriceDataService.EnergyDataError.notFound("No energy price found for time \(currentTime)")
                 }
 
                 let tempEndTime = currentTime.addingTimeInterval(intervalSeconds)
@@ -207,7 +207,8 @@ final class HomeConsumption: Comparable {
     }
     
     struct PowerConsumptions: Codable {
-        let granularity: PowerPriceGranularity
+        var meteringPointID: String
+        var granularity: PowerPriceGranularity
         var consumptionsKWh: [Date: Double]
         
         var consumptions: [Date: Measurement<UnitEnergy>] {

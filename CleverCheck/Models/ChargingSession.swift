@@ -157,12 +157,12 @@ final class ChargingSession: Comparable {
     func estimateRealCost(modelContext: ModelContext) async throws -> (cost: Cost, refundingHomeConsumption: HomeConsumption?) {
         // We need a location
         guard let location = chargingCostPlan?.charger?.location else {
-            throw EnergyDataService.EnergyDataError.noLocation
+            throw PowerPriceDataService.EnergyDataError.noLocation
         }
         
         // We need a related home consumption
         guard var relatedHomeConsumption = relatedHomeConsumption else {
-            throw EnergyDataService.EnergyDataError.noRelatedHomeConsumption
+            throw PowerPriceDataService.EnergyDataError.noRelatedHomeConsumption
         }
         
         var returnRefundingHomeConsumption: HomeConsumption? = nil
@@ -187,20 +187,20 @@ final class ChargingSession: Comparable {
                             selectedCandidate = filteredCandidates[0]
                         } else {
                             // There are too many candidates, we can't determine which one is the right one, so we throw an error
-                            throw EnergyDataService.EnergyDataError.multipleRelatedHomeConsumptions(filteredCandidates.map { $0.description })
+                            throw PowerPriceDataService.EnergyDataError.multipleRelatedHomeConsumptions(filteredCandidates.map { $0.description })
                         }
                     }
                     relatedHomeConsumption = selectedCandidate
                     returnRefundingHomeConsumption = selectedCandidate
                 } else {
-                    throw EnergyDataService.EnergyDataError.noRelatedRefundingHomeConsumption
+                    throw PowerPriceDataService.EnergyDataError.noRelatedRefundingHomeConsumption
                 }
             }
         }
         
         // Check if related home consumption is of type .total or .home, everything else does not makes sense
         if relatedHomeConsumption.consumptionType != .total && relatedHomeConsumption.consumptionType != .home {
-            throw EnergyDataService.EnergyDataError.invalidRelatedHomeConsumptionType
+            throw PowerPriceDataService.EnergyDataError.invalidRelatedHomeConsumptionType
         }
         
         // We need either a start time, or the charger's maxPowerKW, to be able to estimate the real cost
@@ -212,23 +212,23 @@ final class ChargingSession: Comparable {
                 startTime = endTime.addingTimeInterval(-estimatedDurationHours * 3600)
             } else {
                 // We don't have a start time, and we can't estimate it, so we can't estimate the real cost
-                throw EnergyDataService.EnergyDataError.cannotDetermineDuration
+                throw PowerPriceDataService.EnergyDataError.cannotDetermineDuration
             }
         }
         
         guard let startTime = startTime else {
-            throw EnergyDataService.EnergyDataError.cannotDetermineDuration
+            throw PowerPriceDataService.EnergyDataError.cannotDetermineDuration
         }
         
         // Calculate the consumed energy per minute
         let durationMinutes: Double = endTime.timeIntervalSince(startTime) / 60
         if durationMinutes.isZero {
-            throw EnergyDataService.EnergyDataError.cannotDetermineDuration
+            throw PowerPriceDataService.EnergyDataError.cannotDetermineDuration
         }
         let energyPerMinute: Double = chargedEnergyKWh / durationMinutes
         
         // Use singleton energy data service and retrieve the power price for the time of the charging session
-        let energyDataService = EnergyDataService.shared
+        let energyDataService = PowerPriceDataService.shared
         let energyPrices = try await energyDataService.dayAheadPrices(for: location, from: startTime, to: endTime)
         
         // Calculate the real cost by multiplying the energy price for each minute with the energy consumed in that minute, and summing up the total cost
@@ -243,7 +243,7 @@ final class ChargingSession: Comparable {
                     
                 totalCost += cost
             } else {
-                throw EnergyDataService.EnergyDataError.notFound("No energy price found for time \(currentTime)")
+                throw PowerPriceDataService.EnergyDataError.notFound("No energy price found for time \(currentTime)")
             }
             currentTime = currentTime.addingTimeInterval(60) // Move to the next minute
         }

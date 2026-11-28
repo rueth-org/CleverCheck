@@ -376,4 +376,28 @@ struct HomeConsumptionEditor: View {
         modelContext.delete(homeConsumption)
         try? modelContext.save()
     }
+    
+    func updateConsumptions(
+        _ series: PowerConsumptionSeries,
+        from fromDate: Date,
+        to toDate: Date
+    ) {
+        if let homeConsumption {
+            let imported: [Date: Double] = Dictionary(
+                uniqueKeysWithValues: series.intervals.map { ($0.startUTC, $0.valueKWh) }
+            )
+            
+            homeConsumption.updateConsumptions(
+                for: series.meteringPointID,
+                importedKWh: imported,
+                granularity: series.resolution.powerPriceGranularity,
+                from: fromDate,
+                to: toDate,
+                mergePolicy: .replaceInRange
+            )
+            
+            // Save
+            try? modelContext.save()
+        }
+    }
 }

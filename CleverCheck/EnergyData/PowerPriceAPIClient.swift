@@ -7,7 +7,7 @@
 
 import Foundation
 
-final class APIClient {
+final class PowerPriceAPIClient {
     private var baseUrlString: String
     private let apiKey: String
     private let session: URLSession
@@ -25,7 +25,7 @@ final class APIClient {
         body: Data? = nil
     ) async throws -> Data {
         guard let baseUrl = URL(string: baseUrlString) else {
-            throw EnergyDataService.EnergyDataError.invalidURL(baseUrlString)
+            throw PowerPriceDataService.EnergyDataError.invalidURL(baseUrlString)
         }
         var url = baseUrl.appending(
             path: path

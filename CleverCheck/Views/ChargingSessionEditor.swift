@@ -363,7 +363,7 @@ struct ChargingSessionEditor: View {
                     Task {
                         do {
                             try await estimateRealCost()
-                        } catch let error as EnergyDataService.EnergyDataError {
+                        } catch let error as PowerPriceDataService.EnergyDataError {
                             activeAlert = SimpleAlert(type: .error(message: "Failed to estimate real cost: \(error.errorDescription)"))
                             showingAlert = true
                         } catch {
