@@ -33,9 +33,12 @@ struct HomeConsumptionEditor: View {
     @State private var consumptionType: HomeConsumption.ConsumptionType = .total
     @State private var defaultToEnteredConsumption: Bool = true
     @State private var comment: String = ""
+    
+    @State private var accessToken: String? = nil
 
     @State private var showingChargingSessionPicker: Bool = false
     @State private var showingRefundedChargingSessionPicker: Bool = false
+    @State private var showingConsumptionConfig: Bool = false
     
     @State private var showingAlert: Bool = false
     @State private var activeAlert: SimpleAlert?
@@ -56,6 +59,10 @@ struct HomeConsumptionEditor: View {
     
     private var dataFromRelatedRefundedSessions: (consumption: Measurement<UnitEnergy>, directCost: Cost, estimatedRealCost: Cost) {
         homeConsumption?.dataFromRelatedRefundedChargingSessions ?? (.init(value: 0.0, unit: UserSettings.shared.energyUnit), .init(amount: 0.0), .init(amount: 0.0))
+    }
+    
+    private var elOverblikIsConfigured: Bool {
+        homeConsumption?.elOverblikAPIRefreshToken != nil && homeConsumption?.elOverblikAPIRefreshToken?.isEmpty == false
     }
     
     var body: some View {
@@ -88,14 +95,53 @@ struct HomeConsumptionEditor: View {
                 Text("If enabled, the entered consumption will be used for calculation if 'Use related consumption' is enabled in the settings and no related consumptions are found.").font(.caption).italic()
             }
             
+            Section(header: Text("Real-time consumption")) {
+                // Connect to ElOverblik and get the data from the API
+                HStack {
+                    Button("Update consumption") {
+                        Task {
+                            if accessToken == nil || accessToken?.isEmpty == true {
+                                await setAccessToken()
+                            }
+                            await updateConsumptionFromElOverblik()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(elOverblikIsConfigured ? .blue : .gray)
+                    .disabled(!elOverblikIsConfigured)
+                    
+                    Spacer()
+                    
+                    Button {
+                        showingConsumptionConfig = true
+                    } label: {
+                        Image(systemName: "gearshape.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.blue)
+                    .sheet(isPresented: $showingConsumptionConfig) {
+                        if let homeConsumption {
+                            ElOverblikConfigurator(
+                                homeConsumption: homeConsumption,
+                                accessToken: $accessToken
+                            )
+                        } else {
+                            Text("Please save your changes before selecting a charging session.")
+                                .italic()
+                                .padding()
+                        }
+                    }
+                }
+            }
+            
             // Related directly linked charging sessions
             HStack {
                 Text("\(homeConsumption?.chargingSessions?.count ?? 0) related charging sessions: \(dataFromRelatedSessions.consumption.formatted())")
                 Spacer()
                 if homeConsumption != nil {
-                    Button(action: {
+                    Button {
                         showingChargingSessionPicker = true
-                    }) {
+                    } label: {
                         Image(systemName: "chevron.right")
                     }
                     .sheet(isPresented: $showingChargingSessionPicker) {
@@ -377,20 +423,62 @@ struct HomeConsumptionEditor: View {
         try? modelContext.save()
     }
     
+    private func setAccessToken() async {
+        guard let homeConsumption else {
+            activeAlert = SimpleAlert(type: .error(message: "Please save your changes before connecting to ElOverblik."))
+            showingAlert = true
+            return
+        }
+        
+        guard let elOverblikAPIRefreshToken = homeConsumption.elOverblikAPIRefreshToken, !elOverblikAPIRefreshToken.isEmpty else {
+            activeAlert = SimpleAlert(type: .error(message: "No ElOverblik refresh token found."))
+            showingAlert = true
+            return
+        }
+
+        do {
+            accessToken = try await ElOverblikAPIClient.shared.accessToken(refreshToken: elOverblikAPIRefreshToken)
+        } catch {
+            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
+            showingAlert = true
+            return
+        }
+    }
+
+    private func updateConsumptionFromElOverblik() async {
+        guard let homeConsumption else {
+            activeAlert = SimpleAlert(type: .error(message: "Please save your changes before updating consumption."))
+            showingAlert = true
+            return
+        }
+
+        guard let token = accessToken, !token.isEmpty else {
+            activeAlert = SimpleAlert(type: .error(message: "No ElOverblik access token found. Please connect first."))
+            showingAlert = true
+            return
+        }
+
+        do {
+            let meteringPoints = try await ElOverblikAPIClient.shared.meteringPoints(accessToken: token)
+            debugPrint(meteringPoints)
+        } catch {
+            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
+            showingAlert = true
+        }
+    }
+    
     func updateConsumptions(
-        _ series: PowerConsumptionSeries,
+        series: [Date: Double],
+        meteringPointID: String,
+        granularity: PowerPriceGranularity,
         from fromDate: Date,
         to toDate: Date
     ) {
         if let homeConsumption {
-            let imported: [Date: Double] = Dictionary(
-                uniqueKeysWithValues: series.intervals.map { ($0.startUTC, $0.valueKWh) }
-            )
-            
             homeConsumption.updateConsumptions(
-                for: series.meteringPointID,
-                importedKWh: imported,
-                granularity: series.resolution.powerPriceGranularity,
+                for: meteringPointID,
+                importedKWh: series,
+                granularity: granularity,
                 from: fromDate,
                 to: toDate,
                 mergePolicy: .replaceInRange

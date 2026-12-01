@@ -1,194 +1,161 @@
 //
-//  PowerConsumptionAPIClient.swift
+//  ElOverblikAPIClient.swift
 //  CleverCheck
 //
-//  Created by Ulrich Rüth on 27/11/2026.
+//  Created by Ulrich Rüth on 29/11/2026.
 //
 
 import Foundation
 
-final class ElOverblikAPIClient: PowerConsumptionAPIProtocol {
-    private let session: URLSession
-    private let baseURL: URL
-    private let authProvider: PowerConsumptionAuthProviding
-    private let decoder: JSONDecoder
-    private let encoder: JSONEncoder
-
-    init(
-        session: URLSession = .shared,
-        baseURL: URL,
-        authProvider: PowerConsumptionAuthProviding
-    ) {
-        self.session = session
-        self.baseURL = baseURL
-        self.authProvider = authProvider
-
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        self.decoder = decoder
-
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        self.encoder = encoder
+struct ElOverblikAPIClient {
+    enum APIError: Error {
+        case emptyRefreshToken
+        case invalidResponse
+        case httpStatus(Int)
+        case decodingFailed
     }
 
-    func meteringPoints() async throws -> [PowerConsumptionMeteringPoint] {
-        let request = try await makeRequest(
-            path: "/customerapi/api/meteringpoints/meteringpoints",
-            method: "GET"
-        )
+    static let shared = ElOverblikAPIClient()
 
-        let response: MeteringPointsResponseDTO = try await send(request)
-        return response.result.map {
-            PowerConsumptionMeteringPoint(
-                id: $0.meteringPointId,
-                type: $0.typeOfMP,
-                address: $0.streetName,
-                gridArea: $0.gridAreaCode
-            )
-        }
+    private let base = "https://api.eloverblik.dk/customerapi/api"
+
+    private struct TokenResponse: Decodable {
+        let result: String
     }
 
-    func consumption(
-        for meteringPointID: String,
-        from start: Date,
-        to end: Date,
-        resolution: PowerConsumptionResolution
-    ) async throws -> PowerConsumptionSeries {
-        let body = TimeSeriesRequestDTO(
-            meteringPoints: [meteringPointID],
-            fromDate: start,
-            toDate: end,
-            aggregation: resolution.rawValue
-        )
+    // MARK: - MeteringPoints DTOs
+    
+    struct MeteringPointsResponseDTO: Decodable {
+        let result: [MeteringPointDTO]
+    }
 
-        let request = try await makeRequest(
-            path: "/customerapi/api/meterdata/gettimeseries/\(meteringPointID)",
-            method: "POST",
-            body: body
-        )
-
-        let response: TimeSeriesResponseDTO = try await send(request)
-        let intervals = response.result.flatMap(\.myEnergyDataMarketDocument).flatMap { document in
-            document.timeSeries.flatMap { series in
-                series.periods.flatMap { period in
-                    period.points.compactMap { point -> PowerConsumptionInterval? in
-                        guard let startUTC = point.positionStartDateUTC else { return nil }
-                        guard let endUTC = point.positionEndDateUTC else { return nil }
-                        guard let value = point.outQuantity else { return nil }
-
-                        // Keep this normalization hook in one place if API unit changes.
-                        let kWh = Self.normalizeToKWh(value: value, unit: series.measureUnit)
-                        return PowerConsumptionInterval(
-                            startUTC: startUTC,
-                            endUTC: endUTC,
-                            valueKWh: kWh
-                        )
-                    }
-                }
+    struct MeteringPointDTO: Decodable {
+        let meteringPointId: String
+        let typeOfMP: String?
+        let balanceSupplierName: String?
+        let postcode: String?
+        let cityName: String?
+        let hasRelation: Bool?
+        let consumerCVR: String?
+        let dataAccessCVR: String?
+        let childMeteringPoints: [ChildMeteringPointDTO]?
+        let streetCode: String?
+        let streetName: String?
+        let buildingNumber: String?
+        let floorId: String?
+        let roomId: String?
+        let citySubDivisionName: String?
+        let municipalityCode: String?
+        let locationDescription: String?
+        let settlementMethod: String?
+        let meterReadingOccurrence: String?
+        let firstConsumerPartyName: String?
+        let secondConsumerPartyName: String?
+        let meterNumber: String?
+        let consumerStartDate: String?
+        let isMovedOut: Bool?
+        
+        var readableDescription: String {
+            var description = ""
+            if let streetName = streetName {
+                description += streetName
             }
+            if let buildingNumber = buildingNumber {
+                description += " \(buildingNumber)"
+            }
+            if let floorId = floorId {
+                description += " \(NSLocalizedString("Floor", comment: "")) \(floorId)"
+            }
+            if let roomId = roomId {
+                description += " \(NSLocalizedString("Room", comment: "")) \(roomId)"
+            }
+            if let postcode = postcode {
+                description += " \(postcode)"
+            }
+            if let cityName = cityName {
+                description += " \(cityName)"
+            }
+            return description.isEmpty ? NSLocalizedString("Unknown location", comment: "") : description
+        }
+    }
+
+    struct ChildMeteringPointDTO: Decodable {
+        let parentMeteringPointId: String?
+        let meteringPointId: String
+        let typeOfMP: String?
+        let meterReadingOccurrence: String?
+        let meterNumber: String?
+    }
+
+    private struct MeteringPointsBody: Encodable {
+        struct Points: Encodable {
+            let meteringPoint: [String]
         }
 
-        return PowerConsumptionSeries(
-            meteringPointID: meteringPointID,
-            resolution: resolution,
-            unit: "kWh",
-            intervals: intervals.sorted { $0.startUTC < $1.startUTC }
-        )
+        let meteringPoints: Points
     }
 
-    // MARK: - Networking
-
-    private func makeRequest(
-        path: String,
-        method: String
-    ) async throws -> URLRequest {
-        let url = baseURL.appendingPathComponent(path)
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        let token = try await authProvider.accessToken()
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-        return request
-    }
-
-    private func makeRequest<T: Encodable>(
-        path: String,
-        method: String,
-        body: T? = nil
-    ) async throws -> URLRequest {
-        let url = baseURL.appendingPathComponent(path)
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        let token = try await authProvider.accessToken()
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-        if let body {
-            request.httpBody = try encoder.encode(body)
-        }
-        return request
-    }
-
-    private func send<Response: Decodable>(_ request: URLRequest) async throws -> Response {
-        let (data, response) = try await session.data(for: request)
+    private func send(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(for: request)
 
         guard let http = response as? HTTPURLResponse else {
-            throw PowerConsumptionAPIError.invalidResponse
+            throw APIError.invalidResponse
         }
-
-        switch http.statusCode {
-        case 200...299:
-            break
-        case 401, 403:
-            throw PowerConsumptionAPIError.authenticationFailed(statusCode: http.statusCode)
-        case 404:
-            throw PowerConsumptionAPIError.notFound
-        case 429:
-            throw PowerConsumptionAPIError.rateLimited(retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
-        default:
-            throw PowerConsumptionAPIError.httpStatus(code: http.statusCode, payload: data)
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.httpStatus(http.statusCode)
         }
-
-        do {
-            return try decoder.decode(Response.self, from: data)
-        } catch {
-            throw PowerConsumptionAPIError.decodingFailed(underlying: error)
-        }
+        return data
     }
 
-    private static func normalizeToKWh(value: Double, unit: String?) -> Double {
-        switch unit?.lowercased() {
-        case "kwh", nil:
-            return value
-        case "wh":
-            return value / 1000.0
-        case "mwh":
-            return value * 1000.0
-        default:
-            return value
-        }
+    func accessToken(refreshToken: String) async throws -> String {
+        let token = refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { throw APIError.emptyRefreshToken }
+
+        var request = URLRequest(url: URL(string: "\(base)/Token")!)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let data = try await send(request)
+        return try JSONDecoder().decode(TokenResponse.self, from: data).result
     }
-}
 
-// MARK: - Auth abstraction
+    func meteringPoints(accessToken: String) async throws -> [MeteringPointDTO] {
+        let url = URL(string: "\(base)/MeteringPoints/MeteringPoints?includeAll=false")!
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-protocol PowerConsumptionAuthProviding {
-    func accessToken() async throws -> String
-}
+        let data = try await send(request)
+        let decoded = try JSONDecoder().decode(MeteringPointsResponseDTO.self, from: data)
+        return decoded.result
+    }
 
-// MARK: - Errors
+    // Dates are calendar dates in Denmark; `to` is exclusive.
+    func timeSeries(
+        accessToken: String,
+        meteringPoint: String,
+        from: Date,
+        to: Date
+    ) async throws -> Data {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = TimeZone(identifier: "Europe/Copenhagen")!
+        formatter.dateFormat = "yyyy-MM-dd"
 
-enum PowerConsumptionAPIError: Error {
-    case invalidResponse
-    case authenticationFailed(statusCode: Int)
-    case notFound
-    case rateLimited(retryAfter: String?)
-    case httpStatus(code: Int, payload: Data)
-    case decodingFailed(underlying: Error)
+        let fromString = formatter.string(from: from)
+        let toString = formatter.string(from: to)
+        guard fromString < toString else { throw APIError.invalidResponse }
+
+        let url = URL(string: "\(base)/MeterData/GetTimeSeries/\(fromString)/\(toString)/Hour")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(
+            MeteringPointsBody(meteringPoints: .init(meteringPoint: [meteringPoint]))
+        )
+        return try await send(request)
+    }
 }
