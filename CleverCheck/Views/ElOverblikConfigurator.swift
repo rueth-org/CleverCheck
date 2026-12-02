@@ -15,42 +15,20 @@ struct ElOverblikConfigurator: View {
     @Binding var accessToken: String?
     let apiClient = ElOverblikAPIClient.shared
 
-    @State private var refreshTokenInput: String = ""
     @State private var selectedMeteringPointID: String? = nil
     @State private var meteringPoints: [ElOverblikAPIClient.MeteringPointDTO] = []
 
-    @State private var isSavingToken = false
     @State private var isLoadingMeteringPoints = false
     @State private var isSavingMeteringPoint = false
+    @State private var hasSavedRefreshToken = false
 
     @State private var errorMessage: String?
     @State private var successMessage: String?
 
-    var hasSavedToken: Bool {
-        !(homeConsumption.elOverblikAPIRefreshToken?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-    }
-
     var body: some View {
         Form {
-            Section("ElOverblik Refresh Token") {
-                SecureField("Paste refresh token", text: $refreshTokenInput)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                
-                Button(hasSavedToken ? "Replace token" : "Save token") {
-                    Task { await saveRefreshToken() }
-                }
-                .disabled(refreshTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSavingToken)
-
-                if hasSavedToken {
-                    Text("Token saved")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if hasSavedToken {
-                Section("Metering Point") {
+            Section("Metering Point") {
+                if hasSavedRefreshToken {
                     Button("Load metering points") {
                         Task { await loadMeteringPoints() }
                     }
@@ -77,6 +55,10 @@ struct ElOverblikConfigurator: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                } else {
+                    Text("Set your ElOverblik refresh token in Settings before selecting a metering point.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -93,45 +75,19 @@ struct ElOverblikConfigurator: View {
             }
         }
         .onAppear {
-            refreshTokenInput = homeConsumption.elOverblikAPIRefreshToken ?? ""
+            hasSavedRefreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount) != nil
             selectedMeteringPointID = homeConsumption.consumptions?.meteringPointID
 
             // Auto-load metering points when we already have both:
             // - a saved refresh token
             // - a previously saved metering point ID
-            let hasRefresh = !(homeConsumption.elOverblikAPIRefreshToken?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .isEmpty ?? true)
             let hasSavedMeteringPoint = !(homeConsumption.consumptions?.meteringPointID
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .isEmpty ?? true)
 
-            if hasRefresh && hasSavedMeteringPoint {
+            if hasSavedRefreshToken && hasSavedMeteringPoint {
                 Task { await loadMeteringPoints(preferredMeteringPointID: homeConsumption.consumptions?.meteringPointID) }
             }
-        }
-    }
-
-    private func saveRefreshToken() async {
-        isSavingToken = true
-        defer { isSavingToken = false }
-
-        errorMessage = nil
-        successMessage = nil
-
-        let token = refreshTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else {
-            errorMessage = NSLocalizedString("Refresh token cannot be empty.", comment: "")
-            return
-        }
-
-        homeConsumption.elOverblikAPIRefreshToken = token
-
-        do {
-            try modelContext.save()
-            successMessage = NSLocalizedString("Refresh token saved.", comment: "")
-        } catch {
-            errorMessage = "\(NSLocalizedString("Failed to save token:", comment: "")) \(error.localizedDescription)"
         }
     }
 
@@ -142,8 +98,8 @@ struct ElOverblikConfigurator: View {
         errorMessage = nil
         successMessage = nil
 
-        guard let refresh = homeConsumption.elOverblikAPIRefreshToken, !refresh.isEmpty else {
-            errorMessage = NSLocalizedString("Save a refresh token first.", comment: "")
+        guard let refresh = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount), !refresh.isEmpty else {
+            errorMessage = NSLocalizedString("Set your ElOverblik refresh token in Settings first.", comment: "")
             return
         }
 

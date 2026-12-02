@@ -35,6 +35,7 @@ struct HomeConsumptionEditor: View {
     @State private var comment: String = ""
     
     @State private var accessToken: String? = nil
+    @State private var hasSavedRefreshToken: Bool = false
 
     @State private var showingChargingSessionPicker: Bool = false
     @State private var showingRefundedChargingSessionPicker: Bool = false
@@ -62,7 +63,7 @@ struct HomeConsumptionEditor: View {
     }
     
     private var elOverblikIsConfigured: Bool {
-        homeConsumption?.elOverblikAPIRefreshToken != nil && homeConsumption?.elOverblikAPIRefreshToken?.isEmpty == false
+        hasSavedRefreshToken
     }
     
     var body: some View {
@@ -318,6 +319,7 @@ struct HomeConsumptionEditor: View {
             }
         }
         .onAppear {
+            hasSavedRefreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount) != nil
             if let homeConsumption {
                 self.name = homeConsumption.name
                 self.validFrom = homeConsumption.validFrom
@@ -424,13 +426,13 @@ struct HomeConsumptionEditor: View {
     }
     
     private func setAccessToken() async {
-        guard let homeConsumption else {
+        guard homeConsumption != nil else {
             activeAlert = SimpleAlert(type: .error(message: "Please save your changes before connecting to ElOverblik."))
             showingAlert = true
             return
         }
         
-        guard let elOverblikAPIRefreshToken = homeConsumption.elOverblikAPIRefreshToken, !elOverblikAPIRefreshToken.isEmpty else {
+        guard let elOverblikAPIRefreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount), !elOverblikAPIRefreshToken.isEmpty else {
             activeAlert = SimpleAlert(type: .error(message: "No ElOverblik refresh token found."))
             showingAlert = true
             return

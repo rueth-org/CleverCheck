@@ -280,6 +280,9 @@ final class UserSettings: ObservableObject {
         Date.FormatStyle().year().month(.wide)
     }
     
+    // Constants
+    let elOverblikRefreshTokenAccount = "ElOverblikRefreshToken"
+    
     private init() {
         // Initialize published property from stored string
         preferredCurrencies = preferredCurrenciesRaw.split(separator: ",").map { String($0) }

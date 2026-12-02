@@ -258,7 +258,6 @@ final class HomeConsumption: Comparable {
     var consumptions: PowerConsumptions? = nil
     var defaultToEnteredConsumption: Bool = true
     var comment: String = ""
-    var elOverblikAPIRefreshToken: String? = nil
     
     @Relationship(deleteRule: .cascade, inverse: \PriceElement.homeConsumption)
     var priceElements: [PriceElement]?
