@@ -19,42 +19,94 @@ extension HomeConsumption {
 
     /// Updates `consumptions` with imported interval values (kWh per interval).
     /// - Parameters:
-    ///   - importedKWh: Dictionary keyed by interval start (`Date`) with kWh values.
-    ///   - granularity: Granularity of imported values.
-    ///   - from: Lower bound used by `.replaceInRange` (defaults to `validFrom`).
-    ///   - to: Upper bound used by `.replaceInRange` (defaults to `validUntil`).
+    ///   - accessToken: Access token for ElOverblik API.
     ///   - mergePolicy: Merge behavior for existing values.
     func updateConsumptions(
-        for meteringPointID: String,
-        importedKWh: [Date: Double],
-        granularity: PowerPriceGranularity,
-        from: Date? = nil,
-        to: Date? = nil,
+        accessToken: String,
         mergePolicy: ConsumptionMergePolicy = .replaceInRange
-    ) {
-        let rangeStart = from ?? validFrom
-        let rangeEnd = to ?? validUntil
+    ) async throws {
+        // Ensure we have a metering point ID to work with.
+        guard
+            let consumptions,
+            !consumptions.meteringPointID.isEmpty else {
+            throw ElOverblikAPIClient.APIError.missingMeteringPointID
+        }
+        
+        let rangeStart = validFrom
+        
+        // The API only accepts end dates up to the current date, so we limit the range accordingly.
+        let rangeEnd = min(validUntil, Date())
+        
+        // Query the ElOverblik API for the time series data.
+        let result = try await ElOverblikAPIClient.shared.timeSeries(
+            accessToken: accessToken,
+            meteringPoint: consumptions.meteringPointID,
+            from: rangeStart,
+            to: rangeEnd
+        )
+        
+        // ElOverblik timestamps use ISO8601, e.g. 2026-12-04T15:58:29Z.
+        let iso8601Formatter = ISO8601DateFormatter()
+        iso8601Formatter.formatOptions = [.withInternetDateTime]
+        
+        // Iterate through timeSeries and periods and import
+        var importedKWh: [Date: Double] = [:]
+        for timeSerie in result.timeSeries {
+            // Get unit.
+            guard
+                let apiValueUnitString = timeSerie.measurementUnitName,
+                let apiValueUnit = UnitEnergy.fromKnownSymbol(apiValueUnitString) else {
+                continue
+            }
 
+            for period in timeSerie.periods {
+                // Get the start time and granularity of the period
+                guard
+                    let periodStart = period.timeInterval?.start,
+                    let periodStartDate = iso8601Formatter.date(from: periodStart),
+                    let granularity = PowerConsumptionGranularity(rawValue: period.resolution ?? "")
+                else {
+                    continue
+                }
+
+                // Iterate through the points in the period and import values. The first value (point.position = 1) corresponds to the consumption at periodStart, the second value (point.position = 2) corresponds to periodStart + 1 * granularity, and so on.
+                for point in period.points {
+                    guard
+                        let position = point.position,
+                        let positionDouble = Double(position),
+                        let quantity = point.outQuantity,
+                        let quantityDouble = Double(quantity)
+                    else {
+                        continue
+                    }
+                    let timestamp = periodStartDate.addingTimeInterval((positionDouble - 1) * granularity.seconds)
+                    
+                    // Convert to kWh using Measurement<UnitEnergy>
+                    let measurement = Measurement<UnitEnergy>(value: quantityDouble, unit: apiValueUnit)
+                    let kWhValue = measurement.converted(to: .kilowattHours).value
+                    importedKWh[timestamp] = kWhValue
+                }
+            }
+        }
+        
         // Normalize to non-negative values and deterministic key set.
         let normalizedImported = importedKWh.reduce(into: [Date: Double]()) { partial, entry in
             partial[entry.key] = max(entry.value, 0.0)
         }
 
-        // If no existing structure, initialize directly.
-        if consumptions == nil {
-            consumptions = .init(meteringPointID: meteringPointID, granularity: granularity, consumptionsKWh: normalizedImported)
-            return
-        }
-
-        guard var existing = consumptions else { return }
+        var existing = consumptions
 
         // Keep granularity in sync with imported data for consistent downstream usage.
         // If you later support mixed-granularity merges, adjust this behavior.
-        let targetGranularity = granularity
+        let targetGranularity = consumptions.granularity
 
         switch mergePolicy {
         case .replaceAll:
-            existing = .init(meteringPointID: meteringPointID, granularity: targetGranularity, consumptionsKWh: normalizedImported)
+            existing = .init(
+                meteringPointID: consumptions.meteringPointID,
+                granularity: targetGranularity,
+                consumptionsKWh: normalizedImported
+            )
 
         case .replaceInRange:
             var merged = existing.consumptionsKWh.filter { timestamp, _ in
@@ -65,7 +117,11 @@ extension HomeConsumption {
                 merged[timestamp] = value
             }
 
-            existing = .init(meteringPointID: meteringPointID, granularity: targetGranularity, consumptionsKWh: merged)
+            existing = .init(
+                meteringPointID: consumptions.meteringPointID,
+                granularity: targetGranularity,
+                consumptionsKWh: merged
+            )
 
         case .appendIfMissing:
             var merged = existing.consumptionsKWh
@@ -73,9 +129,13 @@ extension HomeConsumption {
                 merged[timestamp] = value
             }
 
-            existing = .init(meteringPointID: meteringPointID, granularity: targetGranularity, consumptionsKWh: merged)
+            existing = .init(
+                meteringPointID: consumptions.meteringPointID,
+                granularity: targetGranularity,
+                consumptionsKWh: merged
+            )
         }
 
-        consumptions = existing
+        self.consumptions = existing
     }
 }

@@ -240,7 +240,7 @@ final class UserSettings: ObservableObject {
     
     /// Returns the energy unit derived from the user setting for energy unit symbol, defaults to kWh
     var energyUnit: UnitEnergy {
-        if let unit = energyUnit(for: energyUnitSymbol) {
+        if let unit = UnitEnergy.fromKnownSymbol(energyUnitSymbol) {
             return unit
         } else {
             return .kilowattHours
@@ -249,7 +249,7 @@ final class UserSettings: ObservableObject {
     
     /// Returns the power unit derived from the user setting for power unit symbol, defaults to kW
     var powerUnit: UnitPower {
-        if let unit = powerUnit(for: powerUnitSymbol) {
+        if let unit = UnitPower.fromKnownSymbol(powerUnitSymbol) {
             return unit
         } else {
             return .kilowatts
@@ -315,34 +315,6 @@ final class UserSettings: ObservableObject {
         return formatter.string(from: NSNumber(value: value)) ?? "-"
     }
     
-    func energyUnit(for symbol: String) -> UnitEnergy? {
-        switch symbol {
-        case "kWh": return .kilowattHours
-        case "cal": return .calories
-        case "J": return .joules
-        case "kJ": return .kilojoules
-        case "kCal": return .kilocalories
-        default: return nil
-        }
-    }
-    
-    func powerUnit(for symbol: String) -> UnitPower? {
-        switch symbol {
-        case "TW": return .terawatts
-        case "GW": return .gigawatts
-        case "MW": return .megawatts
-        case "kW": return .kilowatts
-        case "W": return .watts
-        case "mW": return .milliwatts
-        case "µW": return .microwatts
-        case "nW": return .nanowatts
-        case "pW": return .picowatts
-        case "fW": return .femtowatts
-        case "hp": return .horsepower
-        default: return nil
-        }
-    }
-    
     /// Converts a specific energy price (e.g., EUR/kWh) to a different energy unit.
     /// See https://developer.apple.com/documentation/foundation/unitenergy for more details on energy units.
     /// - Parameters:
@@ -363,10 +335,51 @@ final class UserSettings: ObservableObject {
     ///   - targetUnitSymbol: The target symbol of the energy unit.
     /// - Returns: The converted price, nil if the symbol is not in the list of symbols.
     func convertEnergyPrice(amount: Double, from initialUnitSymbol: String, to targetUnitSymbol: String) -> Double? {
-        if let initialUnit = energyUnit(for: initialUnitSymbol), let targetUnit = energyUnit(for: targetUnitSymbol) {
+        if let initialUnit = UnitEnergy.fromKnownSymbol(initialUnitSymbol), let targetUnit = UnitEnergy.fromKnownSymbol(targetUnitSymbol) {
             return convertEnergyPrice(amount: amount, from: initialUnit, to: targetUnit)
         } else {
             return nil
+        }
+    }
+}
+
+extension UnitEnergy {
+    static func fromKnownSymbol(_ raw: String) -> UnitEnergy? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        switch s {
+        case "kwh":
+            return .kilowattHours
+        case "j":
+            return .joules
+        case "kj":
+            return .kilojoules
+        case "cal":
+            return .calories
+        case "kcal":
+            return .kilocalories
+        default:
+            return nil
+        }
+    }
+}
+
+extension UnitPower {
+    static func fromKnownSymbol(_ raw: String) -> UnitPower? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines) // We can't do lowercased() here as MW and mW are different units, so we need to preserve case for those.
+
+        switch s {
+        case "GW", "gw", "gW", "Gw": return .gigawatts
+        case "MW", "Mw": return .megawatts
+        case "kW", "kw", "Kw", "KW": return .kilowatts
+        case "W", "w": return .watts
+        case "mW", "mw": return .milliwatts
+        case "µW", "µw": return .microwatts
+        case "nW", "nw", "Nw", "NW": return .nanowatts
+        case "pW", "pw", "Pw", "PW": return .picowatts
+        case "fW", "fw", "Fw", "FW": return .femtowatts
+        case "hp", "HP", "hP", "Hp": return .horsepower
+        default: return nil
         }
     }
 }

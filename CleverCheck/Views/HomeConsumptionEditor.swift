@@ -459,35 +459,15 @@ struct HomeConsumptionEditor: View {
             showingAlert = true
             return
         }
-
+        
         do {
-            let meteringPoints = try await ElOverblikAPIClient.shared.meteringPoints(accessToken: token)
-            debugPrint(meteringPoints)
-        } catch {
-            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
-            showingAlert = true
-        }
-    }
-    
-    func updateConsumptions(
-        series: [Date: Double],
-        meteringPointID: String,
-        granularity: PowerPriceGranularity,
-        from fromDate: Date,
-        to toDate: Date
-    ) {
-        if let homeConsumption {
-            homeConsumption.updateConsumptions(
-                for: meteringPointID,
-                importedKWh: series,
-                granularity: granularity,
-                from: fromDate,
-                to: toDate,
-                mergePolicy: .replaceInRange
-            )
+            try await homeConsumption.updateConsumptions(accessToken: token, mergePolicy: .appendIfMissing)
             
             // Save
             try? modelContext.save()
+        } catch {
+            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
+            showingAlert = true
         }
     }
 }

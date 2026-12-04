@@ -3,4 +3,66 @@
    uuid = "231D285C-024D-4CDB-9938-E63960C679CF"
    type = "1"
    version = "2.0">
+   <Breakpoints>
+      <BreakpointProxy
+         BreakpointExtensionID = "Xcode.Breakpoint.FileBreakpoint">
+         <BreakpointContent
+            uuid = "EB075B69-6CE5-45A8-9ACF-3E4FFE8AE528"
+            shouldBeEnabled = "Yes"
+            ignoreCount = "0"
+            continueAfterRunningActions = "No"
+            filePath = "CleverCheck/Views/HomeConsumptionEditor.swift"
+            startingColumnNumber = "9223372036854775807"
+            endingColumnNumber = "9223372036854775807"
+            startingLineNumber = "464"
+            endingLineNumber = "464"
+            landmarkName = "updateConsumptionFromElOverblik()"
+            landmarkType = "7">
+            <Locations>
+               <Location
+                  uuid = "EB075B69-6CE5-45A8-9ACF-3E4FFE8AE528 - 18091dd062600f22"
+                  shouldBeEnabled = "Yes"
+                  ignoreCount = "0"
+                  continueAfterRunningActions = "No"
+                  symbolName = "(1) suspend resume partial function for CleverCheck.HomeConsumptionEditor.updateConsumptionFromElOverblik() async -&gt; ()"
+                  moduleName = "CleverCheck.debug.dylib"
+                  usesParentBreakpointCondition = "Yes"
+                  urlString = "file:///Users/ulrich/Repositories/CleverCheck/CleverCheck/Views/HomeConsumptionEditor.swift"
+                  startingColumnNumber = "9223372036854775807"
+                  endingColumnNumber = "9223372036854775807"
+                  startingLineNumber = "464"
+                  endingLineNumber = "464">
+               </Location>
+               <Location
+                  uuid = "EB075B69-6CE5-45A8-9ACF-3E4FFE8AE528 - aa39f92d1ee2ac1f"
+                  shouldBeEnabled = "Yes"
+                  ignoreCount = "0"
+                  continueAfterRunningActions = "No"
+                  symbolName = "(2) await resume partial function for CleverCheck.HomeConsumptionEditor.updateConsumptionFromElOverblik() async -&gt; ()"
+                  moduleName = "CleverCheck.debug.dylib"
+                  usesParentBreakpointCondition = "Yes"
+                  urlString = "file:///Users/ulrich/Repositories/CleverCheck/CleverCheck/Views/HomeConsumptionEditor.swift"
+                  startingColumnNumber = "9223372036854775807"
+                  endingColumnNumber = "9223372036854775807"
+                  startingLineNumber = "464"
+                  endingLineNumber = "464">
+               </Location>
+               <Location
+                  uuid = "EB075B69-6CE5-45A8-9ACF-3E4FFE8AE528 - b11a661e6ade2521"
+                  shouldBeEnabled = "Yes"
+                  ignoreCount = "0"
+                  continueAfterRunningActions = "No"
+                  symbolName = "(4) suspend resume partial function for CleverCheck.HomeConsumptionEditor.updateConsumptionFromElOverblik() async -&gt; ()"
+                  moduleName = "CleverCheck.debug.dylib"
+                  usesParentBreakpointCondition = "Yes"
+                  urlString = "file:///Users/ulrich/Repositories/CleverCheck/CleverCheck/Views/HomeConsumptionEditor.swift"
+                  startingColumnNumber = "9223372036854775807"
+                  endingColumnNumber = "9223372036854775807"
+                  startingLineNumber = "464"
+                  endingLineNumber = "464">
+               </Location>
+            </Locations>
+         </BreakpointContent>
+      </BreakpointProxy>
+   </Breakpoints>
 </Bucket>

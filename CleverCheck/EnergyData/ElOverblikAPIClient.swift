@@ -7,12 +7,50 @@
 
 import Foundation
 
+enum PowerConsumptionGranularity: String, Codable {
+    init?(rawValue: String) {
+        switch rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "p1m", "monthly":
+            self = .monthly
+        case "pt15m", "quarterly", "15min", "15m":
+            self = .quarterly
+        case "pt1h", "hourly", "hour":
+            self = .hourly
+        case "andet", "other":
+            self = .other
+        default:
+            return nil
+        }
+    }
+    
+    // Keep raw values aligned with the API so persisted values stay stable.
+    case monthly = "P1M"
+    case quarterly = "PT15M"
+    case hourly = "PT1H"
+    case other = "ANDET"
+    
+    // Returns the number of seconds represented by the granularity.
+    var seconds: TimeInterval {
+        switch self {
+        case .monthly:
+            return 30 * 24 * 60 * 60 // Approximate month as 30 days
+        case .quarterly:
+            return 15 * 60 // 15 minutes
+        case .hourly:
+            return 60 * 60 // 1 hour
+        case .other:
+            return 0 // Unknown duration
+        }
+    }
+}
+
 struct ElOverblikAPIClient {
     enum APIError: Error {
         case emptyRefreshToken
         case invalidResponse
         case httpStatus(Int)
         case decodingFailed
+        case missingMeteringPointID
     }
 
     static let shared = ElOverblikAPIClient()
@@ -21,6 +59,104 @@ struct ElOverblikAPIClient {
 
     private struct TokenResponse: Decodable {
         let result: String
+    }
+
+    // MARK: - TimeSeries DTOs
+
+    struct TimeSeriesResponseDTO: Decodable {
+        let result: [TimeSeriesResultDTO]
+    }
+
+    struct TimeSeriesResultDTO: Decodable {
+        let success: Bool
+        let errorCode: Int
+        let errorText: String?
+        let id: String?
+        let stackTrace: String?
+        let marketDocument: MarketDocumentDTO?
+
+        private enum CodingKeys: String, CodingKey {
+            case success
+            case errorCode
+            case errorText
+            case id
+            case stackTrace
+            case marketDocument = "MyEnergyData_MarketDocument"
+        }
+    }
+
+    struct MarketDocumentDTO: Decodable {
+        let mRID: String?
+        let createdDateTime: String?
+        let senderMarketParticipantName: String?
+        let senderMarketParticipantMRID: ParticipantMRIDDTO?
+        let periodTimeInterval: TimeIntervalDTO?
+        let timeSeries: [TimeSeriesEntryDTO]
+
+        private enum CodingKeys: String, CodingKey {
+            case mRID
+            case createdDateTime
+            case senderMarketParticipantName = "sender_MarketParticipant.name"
+            case senderMarketParticipantMRID = "sender_MarketParticipant.mRID"
+            case periodTimeInterval = "period.timeInterval"
+            case timeSeries = "TimeSeries"
+        }
+    }
+
+    struct ParticipantMRIDDTO: Decodable {
+        let codingScheme: String?
+        let name: String?
+    }
+
+    struct TimeIntervalDTO: Decodable {
+        let start: String?
+        let end: String?
+    }
+
+    struct TimeSeriesEntryDTO: Decodable {
+        let mRID: String?
+        let businessType: String?
+        let curveType: String?
+        let measurementUnitName: String?
+        let marketEvaluationPoint: MarketEvaluationPointDTO?
+        let periods: [PeriodDTO]
+
+        private enum CodingKeys: String, CodingKey {
+            case mRID
+            case businessType
+            case curveType
+            case measurementUnitName = "measurement_Unit.name"
+            case marketEvaluationPoint = "MarketEvaluationPoint"
+            case periods = "Period"
+        }
+    }
+
+    struct MarketEvaluationPointDTO: Decodable {
+        let mRID: ParticipantMRIDDTO?
+    }
+
+    struct PeriodDTO: Decodable {
+        let resolution: String?
+        let timeInterval: TimeIntervalDTO?
+        let points: [PointDTO]
+
+        private enum CodingKeys: String, CodingKey {
+            case resolution
+            case timeInterval
+            case points = "Point"
+        }
+    }
+
+    struct PointDTO: Decodable {
+        let position: String?
+        let outQuantity: String?
+        let outQuantityQuality: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case position
+            case outQuantity = "out_Quantity.quantity"
+            case outQuantityQuality = "out_Quantity.quality"
+        }
     }
 
     // MARK: - MeteringPoints DTOs
@@ -136,7 +272,7 @@ struct ElOverblikAPIClient {
         meteringPoint: String,
         from: Date,
         to: Date
-    ) async throws -> Data {
+    ) async throws -> MarketDocumentDTO {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -147,7 +283,7 @@ struct ElOverblikAPIClient {
         let toString = formatter.string(from: to)
         guard fromString < toString else { throw APIError.invalidResponse }
 
-        let url = URL(string: "\(base)/MeterData/GetTimeSeries/\(fromString)/\(toString)/Hour")!
+        let url = URL(string: "\(base)/MeterData/GetTimeSeries/\(fromString)/\(toString)/Actual")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
@@ -156,6 +292,11 @@ struct ElOverblikAPIClient {
         request.httpBody = try JSONEncoder().encode(
             MeteringPointsBody(meteringPoints: .init(meteringPoint: [meteringPoint]))
         )
-        return try await send(request)
+        let data = try await send(request)
+        let decoded = try JSONDecoder().decode(TimeSeriesResponseDTO.self, from: data)
+        guard let marketDocument = decoded.result.first?.marketDocument else {
+            throw APIError.decodingFailed
+        }
+        return marketDocument
     }
 }

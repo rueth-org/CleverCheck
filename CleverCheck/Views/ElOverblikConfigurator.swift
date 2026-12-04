@@ -146,16 +146,27 @@ struct ElOverblikConfigurator: View {
             errorMessage = NSLocalizedString("Select a metering point first.", comment: "")
             return
         }
+        
+        // Determine granularity for the selected metering point
+        guard let meteringPointGranularity = meteringPoints.first { $0.meteringPointId == selectedMeteringPointID }?.meterReadingOccurrence else {
+            errorMessage = NSLocalizedString("Could not determine granularity for the selected metering point.", comment: "")
+            return
+        }
+        guard let granularity = PowerConsumptionGranularity(rawValue: meteringPointGranularity) else {
+            errorMessage = NSLocalizedString("Invalid granularity for the selected metering point: \(meteringPointGranularity)", comment: "")
+            return
+        }
 
         // If consumptions does not exist yet, create a default container.
         if homeConsumption.consumptions == nil {
             homeConsumption.consumptions = HomeConsumption.PowerConsumptions(
                 meteringPointID: selectedMeteringPointID,
-                granularity: .hour, // adjust if your enum differs
+                granularity: granularity,
                 consumptionsKWh: [:]
             )
         } else {
             homeConsumption.consumptions?.meteringPointID = selectedMeteringPointID
+            homeConsumption.consumptions?.granularity = granularity
         }
 
         do {

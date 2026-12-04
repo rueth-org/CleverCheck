@@ -208,7 +208,7 @@ final class HomeConsumption: Comparable {
     
     struct PowerConsumptions: Codable {
         var meteringPointID: String
-        var granularity: PowerPriceGranularity
+        var granularity: PowerConsumptionGranularity
         var consumptionsKWh: [Date: Double]
         
         var consumptions: [Date: Measurement<UnitEnergy>] {
@@ -584,7 +584,7 @@ final class HomeConsumption: Comparable {
             case .once:
                 return $0 + $1.getConvertedCost(valueSource: valueSource, includingVAT: includingVAT, startTime: startTime, endTime: endTime).amount
             case .byConsumption(let energyUnitSymbol):
-                guard let energyUnit = UserSettings.shared.energyUnit(for: energyUnitSymbol) else {
+                guard let energyUnit = UnitEnergy.fromKnownSymbol(energyUnitSymbol) else {
                     fatalError("Unknown energy unit symbol: \(energyUnitSymbol)")
                 }
                 let consumption = consumption(useRelatedConsumptions: useRelatedConsumptions).converted(to: energyUnit).value
