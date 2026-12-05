@@ -23,6 +23,7 @@ extension HomeConsumption {
     ///   - mergePolicy: Merge behavior for existing values.
     func updateConsumptions(
         accessToken: String,
+        granularity: PowerConsumptionGranularity,
         mergePolicy: ConsumptionMergePolicy = .replaceInRange
     ) async throws {
         // Ensure we have a metering point ID to work with.
@@ -42,7 +43,8 @@ extension HomeConsumption {
             accessToken: accessToken,
             meteringPoint: consumptions.meteringPointID,
             from: rangeStart,
-            to: rangeEnd
+            to: rangeEnd,
+            granularity: granularity
         )
         
         // ElOverblik timestamps use ISO8601, e.g. 2026-12-04T15:58:29Z.

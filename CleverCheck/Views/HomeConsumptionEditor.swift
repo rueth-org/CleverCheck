@@ -460,8 +460,18 @@ struct HomeConsumptionEditor: View {
             return
         }
         
+        guard let granularity = homeConsumption.consumptions?.granularity else {
+            activeAlert = SimpleAlert(type: .error(message: "No granularity found for this home consumption."))
+            showingAlert = true
+            return
+        }
+        
         do {
-            try await homeConsumption.updateConsumptions(accessToken: token, mergePolicy: .appendIfMissing)
+            try await homeConsumption.updateConsumptions(
+                accessToken: token,
+                granularity: granularity,
+                mergePolicy: .appendIfMissing
+            )
             
             // Save
             try? modelContext.save()

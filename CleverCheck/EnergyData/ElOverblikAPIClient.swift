@@ -42,6 +42,15 @@ enum PowerConsumptionGranularity: String, Codable {
             return 0 // Unknown duration
         }
     }
+    
+    var aggregation: String {
+        switch self {
+        case .quarterly: return "Quarter"
+        case .hourly: return "Hour"
+        case .monthly: return "Month"
+        case .other: return "Actual"
+        }
+    }
 }
 
 struct ElOverblikAPIClient {
@@ -271,7 +280,8 @@ struct ElOverblikAPIClient {
         accessToken: String,
         meteringPoint: String,
         from: Date,
-        to: Date
+        to: Date,
+        granularity: PowerConsumptionGranularity
     ) async throws -> MarketDocumentDTO {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -283,7 +293,7 @@ struct ElOverblikAPIClient {
         let toString = formatter.string(from: to)
         guard fromString < toString else { throw APIError.invalidResponse }
 
-        let url = URL(string: "\(base)/MeterData/GetTimeSeries/\(fromString)/\(toString)/Actual")!
+        let url = URL(string: "\(base)/MeterData/GetTimeSeries/\(fromString)/\(toString)/\(granularity.aggregation)")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
