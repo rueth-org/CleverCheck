@@ -478,6 +478,7 @@
   "chargingSessionTemplates" : [
     {
       "chargingSessionId" : "6B8EE913-F725-4390-B858-0022A3E69771",
+      "id" : "F2D5B8E1-9A7C-4D6E-8F10-3B2C1A9E7D64",
       "name" : "Irisvej 80"
     }
   ],

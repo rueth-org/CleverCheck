@@ -16,6 +16,61 @@ struct CostTests {
         #expect(Bool(true))
     }
 
+    @Test("Absolute cost uses consumption and fixed prices")
+    func testAbsoluteCost() async throws {
+        let start = Date(timeIntervalSince1970: 0)
+        let home = HomeConsumption(name: "Test", validFrom: start, validUntil: start.addingTimeInterval(3600), consumption: .init(value: 2, unit: .kilowattHours))
+        home.consumptions = .init(meteringPointID: "", granularity: .hourly, consumptionsKWh: [start: 2])
+        home.prices = .init(currency: "EUR", includingVAT: true, granularity: .hour, fixedPrices: [start: ["shared": 1]], variablePrices: [start: ["shared": 3]])
+
+        let costs = home.absoluteCost(for: .hour)
+
+        #expect(costs[start]?["shared"]?.amount == 7)
+    }
+
+    @Test("Absolute cost scales hourly data to quarters")
+    func testAbsoluteCostScalesToQuarter() async throws {
+        let start = Date(timeIntervalSince1970: 0)
+        let home = HomeConsumption(name: "Test", validFrom: start, validUntil: start.addingTimeInterval(3600), consumption: .init(value: 4, unit: .kilowattHours))
+        home.consumptions = .init(meteringPointID: "", granularity: .hourly, consumptionsKWh: [start: 4])
+        home.prices = .init(currency: "EUR", includingVAT: true, granularity: .hour, fixedPrices: [start: ["fixed": 4]], variablePrices: [start: ["variable": 2]])
+
+        let costs = home.absoluteCost(for: .quarter)
+
+        #expect(costs.count == 4)
+        #expect(costs.values.allSatisfy {
+            $0["fixed"]?.amount == 1 && $0["variable"]?.amount == 2
+        })
+    }
+
+    @Test("Absolute cost returns one bucket when data is shorter than aggregation")
+    func testAbsoluteCostLargerAggregationThanData() async throws {
+        let start = Date(timeIntervalSince1970: 0)
+        let home = HomeConsumption(name: "Test", validFrom: start, validUntil: start.addingTimeInterval(3600), consumption: .init(value: 1, unit: .kilowattHours))
+        home.consumptions = .init(meteringPointID: "", granularity: .hourly, consumptionsKWh: [start: 1])
+        home.prices = .init(currency: "EUR", includingVAT: true, granularity: .hour, fixedPrices: [start: ["fixed": 1]], variablePrices: [start: ["variable": 2]])
+
+        let costs = home.absoluteCost(for: .month)
+
+        #expect(costs.count == 1)
+        #expect(costs.values.first?["fixed"]?.amount == 1)
+        #expect(costs.values.first?["variable"]?.amount == 2)
+    }
+
+    @Test("Absolute cost is limited to the valid period")
+    func testAbsoluteCostUsesValidPeriod() async throws {
+        let start = Date(timeIntervalSince1970: 0)
+        let home = HomeConsumption(name: "Test", validFrom: start.addingTimeInterval(1800), validUntil: start.addingTimeInterval(3600), consumption: .init(value: 2, unit: .kilowattHours))
+        home.consumptions = .init(meteringPointID: "", granularity: .hourly, consumptionsKWh: [start: 2])
+        home.prices = .init(currency: "EUR", includingVAT: true, granularity: .hour, fixedPrices: [start: ["fixed": 1]], variablePrices: [start: ["variable": 3]])
+
+        let costs = home.absoluteCost(for: .hour)
+
+        #expect(costs.count == 1)
+        #expect(costs.values.first?["fixed"]?.amount == 0.5)
+        #expect(costs.values.first?["variable"]?.amount == 3)
+    }
+
     @Test("Initialization sets amount and currency")
     func testInit() async throws {
         let cost = Cost(amount: 10.0, currency: "USD")

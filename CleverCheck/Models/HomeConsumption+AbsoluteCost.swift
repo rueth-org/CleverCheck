@@ -1,0 +1,140 @@
+import Foundation
+
+extension HomeConsumption {
+    enum Aggregation: CaseIterable {
+        case minute
+        case quarter
+        case hour
+        case day
+        case month
+    }
+
+    /// Calculates absolute costs by period and component from the stored consumption and price time series.
+    /// Variable components are multiplied by consumption; fixed components are prorated over each source period.
+    /// If the requested aggregation is broader than the available data, all available data is returned in one bucket.
+    func absoluteCost(for aggregation: Aggregation) -> [Date: [String: Cost]] {
+        guard validUntil > validFrom else { return [:] }
+        guard let consumptions, let prices else { return [:] }
+        guard !consumptions.consumptionsKWh.isEmpty else { return [:] }
+
+        let calendar = Calendar.current
+        let consumptionPeriods = consumptions.consumptionsKWh.compactMap { date, value -> Period<Double>? in
+            guard let end = date.addingPeriod(consumptions.granularity, calendar: calendar), end > date else { return nil }
+            return Period(start: date, end: end, value: value)
+        }
+        let priceStarts = Set(prices.fixedPrices.keys).union(prices.variablePrices.keys)
+        let pricePeriods = priceStarts.compactMap { date -> Period<(fixed: [String: Double], variable: [String: Double])>? in
+            guard let end = date.addingPeriod(prices.granularity, calendar: calendar), end > date else { return nil }
+            let periodPrices = prices.getPrices(
+                for: date,
+                includingVAT: UserSettings.shared.displayGrossPrices
+            )
+            return Period(start: date, end: end, value: (fixed: periodPrices.fixed, variable: periodPrices.variable))
+        }
+        guard !pricePeriods.isEmpty else { return [:] }
+
+        let dataStart = min(consumptionPeriods.map(\.start).min()!, pricePeriods.map(\.start).min()!)
+        let dataEnd = max(consumptionPeriods.map(\.end).max()!, pricePeriods.map(\.end).max()!)
+        let rangeStart = max(validFrom, dataStart)
+        let rangeEnd = min(validUntil, dataEnd)
+        guard rangeEnd > rangeStart else { return [:] }
+
+        var result: [Date: [String: Double]] = [:]
+        var current = rangeStart
+
+        while current < rangeEnd {
+            let consumptionPeriod = consumptionPeriods.last { $0.start <= current && current < $0.end }
+            let pricePeriod = pricePeriods.last { $0.start <= current && current < $0.end }
+            let nextSourceBoundary = [
+                consumptionPeriod?.end,
+                pricePeriod?.end,
+                nextAggregationBoundary(after: current, aggregation: aggregation, calendar: calendar)
+            ].compactMap { $0 }.min() ?? rangeEnd
+            let segmentEnd = min(nextSourceBoundary, rangeEnd)
+            let segmentDuration = segmentEnd.timeIntervalSince(current)
+
+            if segmentDuration > 0, let pricePeriod {
+                let bucket = aggregation.start(of: current, calendar: calendar)
+                let fixedProportion = segmentDuration / pricePeriod.duration
+                let consumption = consumptionPeriod.map {
+                    $0.value * segmentDuration / $0.duration
+                } ?? 0
+
+                for (label, price) in pricePeriod.value.fixed {
+                    result[bucket, default: [:]][label, default: 0] += price * fixedProportion
+                }
+                for (label, price) in pricePeriod.value.variable {
+                    result[bucket, default: [:]][label, default: 0] += consumption * price
+                }
+            }
+            current = segmentEnd
+        }
+
+        return result.mapValues { components in
+            components.mapValues { Cost(amount: $0, currency: prices.currency) }
+        }
+    }
+
+    private struct Period<Value> {
+        let start: Date
+        let end: Date
+        let value: Value
+
+        var duration: TimeInterval { end.timeIntervalSince(start) }
+    }
+
+    private func nextAggregationBoundary(after date: Date, aggregation: Aggregation, calendar: Calendar) -> Date? {
+        switch aggregation {
+        case .minute:
+            return calendar.date(byAdding: .minute, value: 1, to: aggregation.start(of: date, calendar: calendar))
+        case .quarter:
+            return calendar.date(byAdding: .minute, value: 15, to: aggregation.start(of: date, calendar: calendar))
+        case .hour:
+            return calendar.date(byAdding: .hour, value: 1, to: aggregation.start(of: date, calendar: calendar))
+        case .day:
+            return calendar.date(byAdding: .day, value: 1, to: aggregation.start(of: date, calendar: calendar))
+        case .month:
+            return calendar.date(byAdding: .month, value: 1, to: aggregation.start(of: date, calendar: calendar))
+        }
+    }
+}
+
+private extension HomeConsumption.Aggregation {
+    func start(of date: Date, calendar: Calendar) -> Date {
+        switch self {
+        case .minute:
+            return calendar.dateInterval(of: .minute, for: date)?.start ?? date
+        case .quarter:
+            let hourStart = calendar.dateInterval(of: .hour, for: date)?.start ?? date
+            let minute = calendar.component(.minute, from: date)
+            return calendar.date(byAdding: .minute, value: (minute / 15) * 15, to: hourStart) ?? date
+        case .hour:
+            return calendar.dateInterval(of: .hour, for: date)?.start ?? date
+        case .day:
+            return calendar.startOfDay(for: date)
+        case .month:
+            return calendar.dateInterval(of: .month, for: date)?.start ?? date
+        }
+    }
+}
+
+private extension Date {
+    func addingPeriod(_ granularity: PowerConsumptionGranularity, calendar: Calendar) -> Date? {
+        switch granularity {
+        case .monthly:
+            return calendar.date(byAdding: .month, value: 1, to: self)
+        case .quarterly:
+            return calendar.date(byAdding: .minute, value: 15, to: self)
+        case .hourly:
+            return calendar.date(byAdding: .hour, value: 1, to: self)
+        case .other:
+            return nil
+        }
+    }
+}
+
+private extension Date {
+    func addingPeriod(_ granularity: PowerPriceGranularity, calendar: Calendar) -> Date? {
+        calendar.date(byAdding: .minute, value: granularity.resolutionMinutes, to: self)
+    }
+}

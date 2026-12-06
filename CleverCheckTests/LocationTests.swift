@@ -85,17 +85,38 @@ struct LocationTests {
         // Build a TimeBox with selectedDate from the function arguments and monthly resolution
         let selectedDateComponents = DateComponents(year: year, month: month, day: 1)
         let selectedDate = Calendar.current.date(from: selectedDateComponents) ?? Date.now
-        let timeBox = TimeBox(selectedDate: selectedDate, selectedResolution: .monthly, allowedResolutions: [.monthly], selectIndividualItem: { _ in })
+        let timeBox = await TimeBox(selectedDate: selectedDate, selectedResolution: .monthly, allowedResolutions: [.monthly], selectIndividualItem: { _ in })
 
-        // Call the data function. For these tests we will not rely on cache, but ensure to invalidate first.
+        // Call the model aggregation directly. The chart view derives these values from Location.Data.
         Location.invalidateCache()
-        
-        let analysis = HomeConsumptionWaterfallChart(location: location, timeBox: timeBox, chartType: .consumption)
-        let totalData = await analysis.totalData
-        let homeData = await analysis.homeData
-        let chargingData = await analysis.chargingData
-        let refundedData = await analysis.chargingRefundedData
-        
+        UserSettings.shared.disableCache = true
+        UserSettings.shared.useCalculatedValues = false
+        UserSettings.shared.useRelatedConsumptions = false
+        let allData = await location.data(
+            in: timeBox,
+            useRelatedConsumption: false,
+            valueSource: UserSettings.shared.useCalculatedValues ? .calculated : .invoice,
+            modelContext: modelContainer.mainContext
+        )
+        let selectedMonth = UserSettings.shared.groupingDateFormatter.string(from: selectedDate)
+        let data = allData.filter { $0.groupingKey == selectedMonth }
+
+        func aggregate(_ type: HomeConsumption.ConsumptionType) -> (consumption: Measurement<UnitEnergy>, cost: Cost) {
+            let matchingData = data.filter { $0.dataType == type }
+            let consumption = matchingData.reduce(into: Measurement(value: 0, unit: UserSettings.shared.energyUnit)) {
+                $0 = $0 + $1.consumption
+            }
+            let cost = matchingData.reduce(into: Cost(amount: 0, currency: UserSettings.shared.currencyIdentifier)) {
+                $0 += $1.cost
+            }
+            return (consumption, cost)
+        }
+
+        let totalData = aggregate(.total)
+        let homeData = aggregate(.home)
+        let chargingData = aggregate(.charging)
+        let refundedData = aggregate(.chargingRefunded)
+
         // Verify total data
         let calculatedTotalConsumptionKWh = totalData.consumption.converted(to: .kilowattHours).value
         #expect(

@@ -32,6 +32,59 @@ struct DataEncoder {
         var seasonalPrices: [SeasonalPriceDTO]
         var priceElements: [PriceElementDTO]
         var userSettings: UserSettingsDTO?
+
+        private enum CodingKeys: String, CodingKey {
+            case createdAt, dataModelVersion, cars, chargers, locations, chargingCostPlans
+            case chargingSessions, chargingSessionTemplates, homeConsumptions
+            case seasonalPriceGroups, seasonalPrices, priceElements, userSettings
+        }
+
+        init(
+            createdAt: Date = Date(),
+            dataModelVersion: String = DataEncoder.currentDataModelVersion,
+            cars: [CarDTO],
+            chargers: [ChargerDTO],
+            locations: [LocationDTO],
+            chargingCostPlans: [ChargingCostPlanDTO],
+            chargingSessions: [ChargingSessionDTO],
+            chargingSessionTemplates: [ChargingSessionTemplateDTO],
+            homeConsumptions: [HomeConsumptionDTO],
+            seasonalPriceGroups: [SeasonalPriceGroupDTO],
+            seasonalPrices: [SeasonalPriceDTO],
+            priceElements: [PriceElementDTO],
+            userSettings: UserSettingsDTO?
+        ) {
+            self.createdAt = createdAt
+            self.dataModelVersion = dataModelVersion
+            self.cars = cars
+            self.chargers = chargers
+            self.locations = locations
+            self.chargingCostPlans = chargingCostPlans
+            self.chargingSessions = chargingSessions
+            self.chargingSessionTemplates = chargingSessionTemplates
+            self.homeConsumptions = homeConsumptions
+            self.seasonalPriceGroups = seasonalPriceGroups
+            self.seasonalPrices = seasonalPrices
+            self.priceElements = priceElements
+            self.userSettings = userSettings
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+            dataModelVersion = try container.decodeIfPresent(String.self, forKey: .dataModelVersion) ?? DataEncoder.currentDataModelVersion
+            cars = try container.decodeIfPresent([CarDTO].self, forKey: .cars) ?? []
+            chargers = try container.decodeIfPresent([ChargerDTO].self, forKey: .chargers) ?? []
+            locations = try container.decodeIfPresent([LocationDTO].self, forKey: .locations) ?? []
+            chargingCostPlans = try container.decodeIfPresent([ChargingCostPlanDTO].self, forKey: .chargingCostPlans) ?? []
+            chargingSessions = try container.decodeIfPresent([ChargingSessionDTO].self, forKey: .chargingSessions) ?? []
+            chargingSessionTemplates = try container.decodeIfPresent([ChargingSessionTemplateDTO].self, forKey: .chargingSessionTemplates) ?? []
+            homeConsumptions = try container.decodeIfPresent([HomeConsumptionDTO].self, forKey: .homeConsumptions) ?? []
+            seasonalPriceGroups = try container.decodeIfPresent([SeasonalPriceGroupDTO].self, forKey: .seasonalPriceGroups) ?? []
+            seasonalPrices = try container.decodeIfPresent([SeasonalPriceDTO].self, forKey: .seasonalPrices) ?? []
+            priceElements = try container.decodeIfPresent([PriceElementDTO].self, forKey: .priceElements) ?? []
+            userSettings = try container.decodeIfPresent(UserSettingsDTO.self, forKey: .userSettings)
+        }
     }
 
     struct CarDTO: Codable {
@@ -111,6 +164,23 @@ struct DataEncoder {
         var id: UUID
         var name: String
         var chargingSessionId: UUID?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, chargingSessionId
+        }
+
+        init(id: UUID, name: String, chargingSessionId: UUID?) {
+            self.id = id
+            self.name = name
+            self.chargingSessionId = chargingSessionId
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+            name = try container.decode(String.self, forKey: .name)
+            chargingSessionId = try container.decodeIfPresent(UUID.self, forKey: .chargingSessionId)
+        }
     }
 
     struct HomeConsumptionDTO: Codable {
@@ -130,6 +200,56 @@ struct DataEncoder {
         var priceElementIds: [UUID]
         var chargingSessionIds: [UUID]
         var refundedChargingSessionIds: [UUID]
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, validFrom, validUntil, consumptionKWh, consumptionType
+            case associatedLocationId, defaultToEnteredConsumption, comment
+            case priceElementIds, chargingSessionIds, refundedChargingSessionIds
+        }
+
+        init(
+            id: UUID,
+            name: String,
+            validFrom: Date,
+            validUntil: Date,
+            consumptionKWh: Double,
+            consumptionType: ConsumptionTypeDTO,
+            associatedLocationId: UUID?,
+            defaultToEnteredConsumption: Bool,
+            comment: String,
+            priceElementIds: [UUID],
+            chargingSessionIds: [UUID],
+            refundedChargingSessionIds: [UUID]
+        ) {
+            self.id = id
+            self.name = name
+            self.validFrom = validFrom
+            self.validUntil = validUntil
+            self.consumptionKWh = consumptionKWh
+            self.consumptionType = consumptionType
+            self.associatedLocationId = associatedLocationId
+            self.defaultToEnteredConsumption = defaultToEnteredConsumption
+            self.comment = comment
+            self.priceElementIds = priceElementIds
+            self.chargingSessionIds = chargingSessionIds
+            self.refundedChargingSessionIds = refundedChargingSessionIds
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(UUID.self, forKey: .id)
+            name = try container.decode(String.self, forKey: .name)
+            validFrom = try container.decode(Date.self, forKey: .validFrom)
+            validUntil = try container.decode(Date.self, forKey: .validUntil)
+            consumptionKWh = try container.decode(Double.self, forKey: .consumptionKWh)
+            consumptionType = try container.decode(ConsumptionTypeDTO.self, forKey: .consumptionType)
+            associatedLocationId = try container.decodeIfPresent(UUID.self, forKey: .associatedLocationId)
+            defaultToEnteredConsumption = try container.decodeIfPresent(Bool.self, forKey: .defaultToEnteredConsumption) ?? true
+            comment = try container.decodeIfPresent(String.self, forKey: .comment) ?? ""
+            priceElementIds = try container.decodeIfPresent([UUID].self, forKey: .priceElementIds) ?? []
+            chargingSessionIds = try container.decodeIfPresent([UUID].self, forKey: .chargingSessionIds) ?? []
+            refundedChargingSessionIds = try container.decodeIfPresent([UUID].self, forKey: .refundedChargingSessionIds) ?? []
+        }
     }
     
     struct SeasonalPriceGroupDTO: Codable {
@@ -190,6 +310,46 @@ struct DataEncoder {
         var type: PriceElementTypeDTO
         var vatRate: Double
         var excludeFromSimulation: Bool
+
+        private enum CodingKeys: String, CodingKey {
+            case id, homeConsumptionId, label, amount, isGross, seasonalPriceID
+            case type, vatRate, excludeFromSimulation
+        }
+
+        init(
+            id: UUID,
+            homeConsumptionId: UUID?,
+            label: String,
+            amount: Cost,
+            isGross: Bool,
+            seasonalPriceID: UUID?,
+            type: PriceElementTypeDTO,
+            vatRate: Double,
+            excludeFromSimulation: Bool
+        ) {
+            self.id = id
+            self.homeConsumptionId = homeConsumptionId
+            self.label = label
+            self.amount = amount
+            self.isGross = isGross
+            self.seasonalPriceID = seasonalPriceID
+            self.type = type
+            self.vatRate = vatRate
+            self.excludeFromSimulation = excludeFromSimulation
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(UUID.self, forKey: .id)
+            homeConsumptionId = try container.decodeIfPresent(UUID.self, forKey: .homeConsumptionId)
+            label = try container.decode(String.self, forKey: .label)
+            amount = try container.decode(Cost.self, forKey: .amount)
+            isGross = try container.decode(Bool.self, forKey: .isGross)
+            seasonalPriceID = try container.decodeIfPresent(UUID.self, forKey: .seasonalPriceID)
+            type = try container.decode(PriceElementTypeDTO.self, forKey: .type)
+            vatRate = try container.decode(Double.self, forKey: .vatRate)
+            excludeFromSimulation = try container.decodeIfPresent(Bool.self, forKey: .excludeFromSimulation) ?? false
+        }
     }
 
     struct UserSettingsDTO: Codable {
