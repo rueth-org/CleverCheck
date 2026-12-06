@@ -65,30 +65,7 @@ struct HomeViewChart: View {
     
     var body: some View {
         VStack(spacing: 8) {
-            Picker("Data source", selection: $selectedDataSource) {
-                ForEach(DataSource.allCases, id: \.self) { source in
-                    Text(source.title).tag(source)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .onChange(of: selectedDataSource) { _, source in
-                switch source {
-                case .invoice:
-                    timeBox.allowedResolutions = [.yearly, .monthly]
-                    if timeBox.selectedResolution == .daily {
-                        timeBox.switchToMonthly()
-                    }
-                case .detailed:
-                    timeBox.allowedResolutions = [.yearly, .monthly, .daily]
-                }
-            }
-
-            if selectedDataSource == .invoice {
-                invoiceChart
-            } else {
-                HomeConsumptionDetailedChart(location: location, timeBox: timeBox)
-            }
+            invoiceChart
         }
         .toolbar {
             if selectedDataSource == .invoice {
@@ -110,7 +87,6 @@ struct HomeViewChart: View {
     private var invoiceChart: some View {
         // Capture filtered data once to avoid multiple computed-property evaluations
         let data = self.data
-        let presentTypes = Set(data.map { $0.dataType })
         let filteredData = filteredHomeData(from: data)
         let sortedData = filteredData.sorted()
 
@@ -272,11 +248,45 @@ struct HomeViewChart: View {
                 }
             }
         } else if timeBox.selectedResolution == .monthly {
-            HomeConsumptionWaterfallChart(
-                location: location,
-                timeBox: timeBox,
-                chartType: .consumption
-            )
+            VStack {
+                Picker("Data source", selection: $selectedDataSource) {
+                    ForEach(DataSource.allCases, id: \.self) { source in
+                        Text(source.title).tag(source)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                
+                Text("Consumption")
+                    .font(.headline)
+                    .padding(.top)
+                    .padding(.horizontal)
+                
+                if selectedDataSource == .invoice {
+                    HomeConsumptionWaterfallChart(
+                        location: location,
+                        timeBox: timeBox,
+                        chartType: .consumption
+                    )
+                } else {
+                    HomeConsumptionDetailedConsumptionChart(
+                        location: location,
+                        timeBox: timeBox
+                    )
+                }
+            }
+        } else if timeBox.selectedResolution == .daily {
+            VStack {
+                Text("Consumption")
+                    .font(.headline)
+                    .padding(.top)
+                    .padding(.horizontal)
+                
+                HomeConsumptionDetailedConsumptionChart(
+                    location: location,
+                    timeBox: timeBox
+                )
+            }
         } else {
             Text("Please select a year or month.")
                 .italic()
@@ -402,11 +412,45 @@ struct HomeViewChart: View {
                 }
             }
         } else if timeBox.selectedResolution == .monthly {
-            HomeConsumptionWaterfallChart(
-                location: location,
-                timeBox: timeBox,
-                chartType: .cost
-            )
+            VStack {
+                Picker("Data source", selection: $selectedDataSource) {
+                    ForEach(DataSource.allCases, id: \.self) { source in
+                        Text(source.title).tag(source)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                
+                Text("Cost")
+                    .font(.headline)
+                    .padding(.top)
+                    .padding(.horizontal)
+                
+                if selectedDataSource == .invoice {
+                    HomeConsumptionWaterfallChart(
+                        location: location,
+                        timeBox: timeBox,
+                        chartType: .cost
+                    )
+                } else {
+                    HomeConsumptionDetailedCostChart(
+                        location: location,
+                        timeBox: timeBox
+                    )
+                }
+            }
+        } else if timeBox.selectedResolution == .daily {
+            VStack {
+                Text("Cost")
+                    .font(.headline)
+                    .padding(.top)
+                    .padding(.horizontal)
+                
+                HomeConsumptionDetailedCostChart(
+                    location: location,
+                    timeBox: timeBox
+                )
+            }
         } else {
             Text("Please select a year or month.")
                 .italic()

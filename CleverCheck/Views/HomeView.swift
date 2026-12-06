@@ -19,7 +19,7 @@ struct HomeView: View {
     @State private var timeBox: TimeBox = TimeBox(
         selectedDate: Date.now,
         selectedResolution: .yearly,
-        allowedResolutions: [.yearly, .monthly],
+        allowedResolutions: [.yearly, .monthly, .daily],
         selectIndividualItem: { _ in }
     )
     
