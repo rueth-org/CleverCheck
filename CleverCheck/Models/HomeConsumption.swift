@@ -170,7 +170,9 @@ final class HomeConsumption: Comparable {
                 }) {
                     variableEntries[NSLocalizedString("Power Price", comment: "")] = price.pricePerKWh.converted(to: currency) ?? price.pricePerKWh
                 } else {
-                    throw PowerPriceDataService.EnergyDataError.notFound("No energy price found for time \(currentTime)")
+                    // If there is no energy price for this time, we skip it
+                    currentTime = currentTime.addingTimeInterval(intervalSeconds)
+                    continue
                 }
 
                 let tempEndTime = currentTime.addingTimeInterval(intervalSeconds)

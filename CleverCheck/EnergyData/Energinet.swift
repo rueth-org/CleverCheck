@@ -29,6 +29,7 @@ final class Energinet: PowerPriceAPIProtocol {
     
     static let currentDataModelVersion: String = "1"
     static let granularity: PowerPriceGranularity = .quarter
+    static let includingVAT: Bool = false
     
     var name: String { "Energinet" }
     var logoName: String { "energinet" }
@@ -41,7 +42,6 @@ final class Energinet: PowerPriceAPIProtocol {
     var regions: [String] {
         return ["DE", "DK1", "DK2", "NO2", "SE3", "SE4"]
     }
-    var includingVAT: Bool { false }
     
     private static let dateFormatter: DateFormatter = {
         let dateFormatter = DateFormatter()
@@ -91,9 +91,9 @@ final class Energinet: PowerPriceAPIProtocol {
         let response = try decoder.decode(EnerginetResponse.self, from: data)
         return response.records.map { record in
             var cost: Cost
-            if includingVAT && !self.includingVAT {
+            if includingVAT && !Energinet.includingVAT {
                 cost = Cost(amount: record.dayAheadPriceDKK / 1000 * (1 + UserSettings.shared.vatRate), currency: "DKK")
-            } else if !includingVAT && self.includingVAT {
+            } else if !includingVAT && Energinet.includingVAT {
                 cost = Cost(amount: record.dayAheadPriceDKK / 1000 / (1 + UserSettings.shared.vatRate), currency: "DKK")
             } else {
                 cost = Cost(amount: record.dayAheadPriceDKK / 1000, currency: "DKK")

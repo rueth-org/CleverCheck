@@ -380,6 +380,7 @@ struct HomeConsumptionEditor: View {
             return
         }
         
+        let savedHomeConsumption: HomeConsumption
         if let homeConsumption {
             // Updating an existing home consumption
             homeConsumption.name = name
@@ -390,6 +391,7 @@ struct HomeConsumptionEditor: View {
             homeConsumption.associatedLocation = self.selectedLocation
             homeConsumption.defaultToEnteredConsumption = self.defaultToEnteredConsumption
             homeConsumption.comment = self.comment
+            savedHomeConsumption = homeConsumption
         } else {
             // Create new home consumption
             let newHomeConsumption = HomeConsumption(
@@ -403,19 +405,88 @@ struct HomeConsumptionEditor: View {
             newHomeConsumption.defaultToEnteredConsumption = self.defaultToEnteredConsumption
             newHomeConsumption.comment = self.comment
             
-            // Insert into model
             modelContext.insert(newHomeConsumption)
-            
-            // Update state variable
             self.homeConsumption = newHomeConsumption
+            savedHomeConsumption = newHomeConsumption
         }
         
-        // Save data
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
+            showingAlert = true
+            return
+        }
         
-        // Leave editor
+        // Refresh configured external data without delaying the save or navigation.
+        Task { @MainActor in
+            await refreshExternalData(for: savedHomeConsumption)
+        }
+        
         if andExit {
             navigationPath.removeLast()
+        }
+    }
+
+    @MainActor
+    private func refreshExternalData(for homeConsumption: HomeConsumption) async {
+        await refreshPrices(for: homeConsumption)
+        await refreshConsumptions(for: homeConsumption)
+    }
+
+    @MainActor
+    private func refreshPrices(for homeConsumption: HomeConsumption) async {
+        guard
+            let location = homeConsumption.associatedLocation,
+            let serviceName = location.powerPriceServiceName,
+            let serviceType = PowerPriceDataService.shared.findProviderType(named: serviceName)
+        else {
+            return
+        }
+        
+        var prices = homeConsumption.prices ?? HomeConsumption.PowerPrices(
+            currency: UserSettings.shared.currencyIdentifier,
+            includingVAT: serviceType.includingVAT,
+            granularity: serviceType.granularity,
+            fixedPrices: [:],
+            variablePrices: [:]
+        )
+        
+        do {
+            try await prices.updatePrices(
+                for: homeConsumption,
+                resolutionMinutes: serviceType.granularity.resolutionMinutes
+            )
+            homeConsumption.prices = prices
+            try modelContext.save()
+        } catch {
+            debugPrint("Failed to update prices for '\(homeConsumption.name)': \(error.localizedDescription)")
+        }
+    }
+
+    @MainActor
+    private func refreshConsumptions(for homeConsumption: HomeConsumption) async {
+        guard
+            homeConsumption.consumptions != nil,
+            let refreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount),
+            !refreshToken.isEmpty
+        else {
+            return
+        }
+        
+        do {
+            let accessToken = try await ElOverblikAPIClient.shared.accessToken(refreshToken: refreshToken)
+            guard let granularity = homeConsumption.consumptions?.granularity else {
+                return
+            }
+            try await homeConsumption.updateConsumptions(
+                accessToken: accessToken,
+                granularity: granularity,
+                mergePolicy: .replaceInRange
+            )
+            try modelContext.save()
+        } catch {
+            debugPrint("Failed to update consumptions for '\(homeConsumption.name)': \(error.localizedDescription)")
         }
     }
     

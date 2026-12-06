@@ -14,13 +14,17 @@ extension HomeConsumption {
     /// If the requested aggregation is broader than the available data, all available data is returned in one bucket.
     func absoluteCost(for aggregation: Aggregation) -> [Date: [String: Cost]] {
         guard validUntil > validFrom else { return [:] }
-        guard let consumptions, let prices else { return [:] }
-        guard !consumptions.consumptionsKWh.isEmpty else { return [:] }
+        guard let prices else { return [:] }
 
         let calendar = Calendar.current
-        let consumptionPeriods = consumptions.consumptionsKWh.compactMap { date, value -> Period<Double>? in
-            guard let end = date.addingPeriod(consumptions.granularity, calendar: calendar), end > date else { return nil }
-            return Period(start: date, end: end, value: value)
+        let consumptionPeriods: [Period<Double>]
+        if let consumptions {
+            consumptionPeriods = consumptions.consumptionsKWh.compactMap { date, value in
+                guard let end = date.addingPeriod(consumptions.granularity, calendar: calendar), end > date else { return nil }
+                return Period(start: date, end: end, value: value)
+            }
+        } else {
+            consumptionPeriods = []
         }
         let priceStarts = Set(prices.fixedPrices.keys).union(prices.variablePrices.keys)
         let pricePeriods = priceStarts.compactMap { date -> Period<(fixed: [String: Double], variable: [String: Double])>? in
@@ -33,8 +37,10 @@ extension HomeConsumption {
         }
         guard !pricePeriods.isEmpty else { return [:] }
 
-        let dataStart = min(consumptionPeriods.map(\.start).min()!, pricePeriods.map(\.start).min()!)
-        let dataEnd = max(consumptionPeriods.map(\.end).max()!, pricePeriods.map(\.end).max()!)
+        let priceStart = pricePeriods.map(\.start).min()!
+        let priceEnd = pricePeriods.map(\.end).max()!
+        let dataStart = min(consumptionPeriods.map(\.start).min() ?? priceStart, priceStart)
+        let dataEnd = max(consumptionPeriods.map(\.end).max() ?? priceEnd, priceEnd)
         let rangeStart = max(validFrom, dataStart)
         let rangeEnd = min(validUntil, dataEnd)
         guard rangeEnd > rangeStart else { return [:] }

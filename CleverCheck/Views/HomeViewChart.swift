@@ -29,6 +29,19 @@ struct HomeViewChart: View {
     @State private var showChargingData: Bool = true
     @State private var showChargingRefundedData: Bool = true
     @State private var showRefundingOtherPlanData: Bool = true
+    @State private var selectedDataSource: DataSource = .invoice
+
+    enum DataSource: String, CaseIterable {
+        case invoice
+        case detailed
+
+        var title: String {
+            switch self {
+            case .invoice: return NSLocalizedString("Invoice", comment: "")
+            case .detailed: return NSLocalizedString("Detailed", comment: "")
+            }
+        }
+    }
 
     // pending tap location relative to the TapLocationView bounds
     @State private var pendingTapLocation: CGPoint? = nil
@@ -51,9 +64,53 @@ struct HomeViewChart: View {
     }
     
     var body: some View {
+        VStack(spacing: 8) {
+            Picker("Data source", selection: $selectedDataSource) {
+                ForEach(DataSource.allCases, id: \.self) { source in
+                    Text(source.title).tag(source)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .onChange(of: selectedDataSource) { _, source in
+                switch source {
+                case .invoice:
+                    timeBox.allowedResolutions = [.yearly, .monthly]
+                    if timeBox.selectedResolution == .daily {
+                        timeBox.switchToMonthly()
+                    }
+                case .detailed:
+                    timeBox.allowedResolutions = [.yearly, .monthly, .daily]
+                }
+            }
+
+            if selectedDataSource == .invoice {
+                invoiceChart
+            } else {
+                HomeConsumptionDetailedChart(location: location, timeBox: timeBox)
+            }
+        }
+        .toolbar {
+            if selectedDataSource == .invoice {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingFilterSelection.toggle()
+                    } label: {
+                        Label("Filter", systemImage: "slider.horizontal.3")
+                    }
+                    .tint(noFiltersOn(Set(data.map { $0.dataType })) ? .primary : .blue)
+                    .sheet(isPresented: $showingFilterSelection) {
+                        invoiceFilterSheet
+                    }
+                }
+            }
+        }
+    }
+
+    private var invoiceChart: some View {
         // Capture filtered data once to avoid multiple computed-property evaluations
         let data = self.data
-        let presentTypes = Set(data.map { $0.dataType }) // Capture present types for filter sheet
+        let presentTypes = Set(data.map { $0.dataType })
         let filteredData = filteredHomeData(from: data)
         let sortedData = filteredData.sorted()
 
@@ -64,39 +121,30 @@ struct HomeViewChart: View {
             AnyView(costChart(filteredData))
         ]
 
-        return DotIndicatorScrollView(tabViews: tabViews)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showingFilterSelection.toggle()
-                    } label: {
-                        Label("Filter", systemImage: "slider.horizontal.3")
-                    }
-                    .tint(noFiltersOn(presentTypes) ? .primary : .blue)
-                    .sheet(isPresented: $showingFilterSelection) {
-                        // Only include toggles for types that are present in the captured `data` set
-                        ChartFiltersSheet<Text>(toggles: {
-                            var toggles = [Toggle<Text>]()
-                            if presentTypes.contains(.home) {
-                                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.home.rawValue, comment: ""), isOn: $showHomeData))
-                            }
-                            if presentTypes.contains(.homeRefunded) {
-                                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.homeRefunded.rawValue, comment: ""), isOn: $showHomeRefundedData))
-                            }
-                            if presentTypes.contains(.charging) {
-                                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.charging.rawValue, comment: ""), isOn: $showChargingData))
-                            }
-                            if presentTypes.contains(.chargingRefunded) {
-                                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.chargingRefunded.rawValue, comment: ""), isOn: $showChargingRefundedData))
-                            }
-                            if presentTypes.contains(.refundingOtherPlan) {
-                                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.refundingOtherPlan.rawValue, comment: ""), isOn: $showRefundingOtherPlanData))
-                            }
-                            return toggles
-                        }())
-                    }
-                }
+        return AnyView(DotIndicatorScrollView(tabViews: tabViews))
+    }
+
+    private var invoiceFilterSheet: some View {
+        ChartFiltersSheet<Text>(toggles: {
+            let presentTypes = Set(data.map { $0.dataType })
+            var toggles = [Toggle<Text>]()
+            if presentTypes.contains(.home) {
+                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.home.rawValue, comment: ""), isOn: $showHomeData))
             }
+            if presentTypes.contains(.homeRefunded) {
+                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.homeRefunded.rawValue, comment: ""), isOn: $showHomeRefundedData))
+            }
+            if presentTypes.contains(.charging) {
+                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.charging.rawValue, comment: ""), isOn: $showChargingData))
+            }
+            if presentTypes.contains(.chargingRefunded) {
+                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.chargingRefunded.rawValue, comment: ""), isOn: $showChargingRefundedData))
+            }
+            if presentTypes.contains(.refundingOtherPlan) {
+                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.refundingOtherPlan.rawValue, comment: ""), isOn: $showRefundingOtherPlanData))
+            }
+            return toggles
+        }())
     }
     
     fileprivate func readTappedPosition(_ proxy: ChartProxy, aggregatedSums: [(timeKey: String, sum: Double)], data: [Location.Data]) -> GeometryReader<some View> {
