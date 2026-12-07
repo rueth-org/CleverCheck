@@ -20,20 +20,55 @@ extension HomeConsumption {
         let consumptionPeriods: [Period<Double>]
         if let consumptions {
             consumptionPeriods = consumptions.consumptionsKWh.compactMap { date, value in
-                guard let end = date.addingPeriod(consumptions.granularity, calendar: calendar), end > date else { return nil }
+                guard
+                    let end = date.addingPeriod(consumptions.granularity, calendar: calendar),
+                    end > date,
+                    end > validFrom,
+                    date < validUntil
+                else {
+                    return nil
+                }
                 return Period(start: date, end: end, value: value)
             }
+            .sorted { $0.start < $1.start }
         } else {
             consumptionPeriods = []
         }
-        let priceStarts = Set(prices.fixedPrices.keys).union(prices.variablePrices.keys)
+
+        let priceStarts = Set(prices.fixedPrices.keys).union(prices.variablePrices.keys).sorted()
+        var currentFixedPrices: [String: Double] = [:]
+        var currentVariablePrices: [String: Double] = [:]
+        let includingVAT = UserSettings.shared.displayGrossPrices
+        let convertPrice: (Double) -> Double = { price in
+            if includingVAT && !prices.includingVAT {
+                return price * UserSettings.shared.vatRate
+            } else if !includingVAT && prices.includingVAT {
+                return price / UserSettings.shared.vatRate
+            } else {
+                return price
+            }
+        }
         let pricePeriods = priceStarts.compactMap { date -> Period<(fixed: [String: Double], variable: [String: Double])>? in
-            guard let end = date.addingPeriod(prices.granularity, calendar: calendar), end > date else { return nil }
-            let periodPrices = prices.getPrices(
-                for: date,
-                includingVAT: UserSettings.shared.displayGrossPrices
+            if let fixedPrices = prices.fixedPrices[date] {
+                currentFixedPrices = fixedPrices.mapValues(convertPrice)
+            }
+            if let variablePrices = prices.variablePrices[date] {
+                currentVariablePrices = variablePrices.mapValues(convertPrice)
+            }
+
+            guard
+                let end = date.addingPeriod(prices.granularity, calendar: calendar),
+                end > date,
+                end > validFrom,
+                date < validUntil
+            else {
+                return nil
+            }
+            return Period(
+                start: date,
+                end: end,
+                value: (fixed: currentFixedPrices, variable: currentVariablePrices)
             )
-            return Period(start: date, end: end, value: (fixed: periodPrices.fixed, variable: periodPrices.variable))
         }
         guard !pricePeriods.isEmpty else { return [:] }
 
@@ -47,13 +82,38 @@ extension HomeConsumption {
 
         var result: [Date: [String: Double]] = [:]
         var current = rangeStart
+        var consumptionIndex = 0
+        var priceIndex = 0
 
         while current < rangeEnd {
-            let consumptionPeriod = consumptionPeriods.last { $0.start <= current && current < $0.end }
-            let pricePeriod = pricePeriods.last { $0.start <= current && current < $0.end }
+            while consumptionIndex < consumptionPeriods.count && consumptionPeriods[consumptionIndex].end <= current {
+                consumptionIndex += 1
+            }
+            while priceIndex < pricePeriods.count && pricePeriods[priceIndex].end <= current {
+                priceIndex += 1
+            }
+
+            let consumptionPeriod = consumptionPeriods.indices.contains(consumptionIndex)
+                && consumptionPeriods[consumptionIndex].start <= current
+                ? consumptionPeriods[consumptionIndex]
+                : nil
+            let pricePeriod = pricePeriods.indices.contains(priceIndex)
+                && pricePeriods[priceIndex].start <= current
+                ? pricePeriods[priceIndex]
+                : nil
+
+            let nextSourceStart = [
+                consumptionPeriod == nil && consumptionPeriods.indices.contains(consumptionIndex)
+                    ? consumptionPeriods[consumptionIndex].start
+                    : nil,
+                pricePeriod == nil && pricePeriods.indices.contains(priceIndex)
+                    ? pricePeriods[priceIndex].start
+                    : nil
+            ].compactMap { $0 }.min()
             let nextSourceBoundary = [
                 consumptionPeriod?.end,
                 pricePeriod?.end,
+                nextSourceStart,
                 nextAggregationBoundary(after: current, aggregation: aggregation, calendar: calendar)
             ].compactMap { $0 }.min() ?? rangeEnd
             let segmentEnd = min(nextSourceBoundary, rangeEnd)
