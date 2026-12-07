@@ -777,24 +777,6 @@ final class HomeConsumption: Comparable {
         return .init(amount: simulatedCost)
     }
     
-    /// Calculates the cost per kWh for the home consumption over a given time range and resolution. This function uses the associated PowerPrices to calculate the cost per kWh for each time interval within the specified range.
-    /// - Parameters:
-    ///   - startTime: The start date of the time range for which to calculate the cost per kWh.
-    ///   - endTime: The end date of the time range for which to calculate the cost per kWh.
-    ///   - resolutionMinutes: The resolution in minutes for which to calculate the cost per kWh.
-    /// - Returns: A dictionary mapping each date to a tuple containing the fixed and variable costs.
-    func costPerKWh(startTime: Date, endTime: Date, resolutionMinutes: Int) async throws -> [Date: (fixed: [String: Cost], variable: [String: Cost])] {
-        guard let prices else {
-            return [:]
-        }
-        return try await prices.costPerKWh(
-            for: self,
-            startTime: startTime,
-            endTime: endTime,
-            resolutionMinutes: resolutionMinutes
-        )
-    }
-    
     func sumOfPriceElementsByConsumption(valueSource: ValueSource, startTime: Date? = nil, endTime: Date? = nil) -> Cost {
         if let priceElements {
             let specificPriceElements = priceElements.filter {

@@ -16,6 +16,26 @@ extension HomeConsumption {
         /// Insert only missing timestamps, keep existing values.
         case appendIfMissing
     }
+    
+    func refreshConsumptions() async throws {
+        guard
+            self.consumptions != nil,
+            let refreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount),
+            !refreshToken.isEmpty
+        else {
+            return
+        }
+        
+        let accessToken = try await ElOverblikAPIClient.shared.accessToken(refreshToken: refreshToken)
+        guard let granularity = self.consumptions?.granularity else {
+            return
+        }
+        try await self.updateConsumptions(
+            accessToken: accessToken,
+            granularity: granularity,
+            mergePolicy: .replaceInRange
+        )
+    }
 
     /// Updates `consumptions` with imported interval values (kWh per interval).
     /// - Parameters:

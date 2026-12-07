@@ -29,6 +29,23 @@ struct HomeConsumptionsView: View {
     @State private var showingAlert: Bool = false
     @State private var activeAlert: SimpleAlert?
     
+    private var homeConsumptionsInTimeBox: [HomeConsumption] {
+        guard
+            let start = timeBox.timePeriod?.start,
+            let end = timeBox.timePeriod?.end
+        else {
+            return []
+        }
+        
+        // Filter home consumptions for the selected location (if any) and time box
+        let consumptionsToUpdate = homeConsumptions.filter { consumption in
+            (selectedLocation == nil || consumption.associatedLocation == selectedLocation) &&
+            consumption.validUntil >= start && consumption.validFrom <= end
+        }
+        
+        return consumptionsToUpdate
+    }
+    
     var body: some View {
         VStack {
             Text(selectedLocation?.name ?? NSLocalizedString("All locations", comment: ""))
@@ -40,6 +57,25 @@ struct HomeConsumptionsView: View {
             HomeConsumptionsList(navigationPath: $navigationPath, timeBox: timeBox, associatedLocation: selectedLocation)
         }
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    // Update HomeConsumption.prices for all home consumptions in timeBox
+                    Button(action: {
+                        updateHomeConsumptionPrices()
+                    }) {
+                        Text("Update prices for all home consumptions")
+                    }
+                    
+                    // Update HomeConsumption.consumptions for all home consumptions in timeBox
+                    Button(action: {
+                        updateHomeConsumptionConsumptions()
+                    }) {
+                        Text("Update consumptions for all home consumptions")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+            }
             ToolbarItem(placement: .principal) {
                 Text("Home Consumptions")
             }
@@ -93,5 +129,21 @@ struct HomeConsumptionsView: View {
     
     private func addLocation() {
         navigationPath.append(LocationsView.NavigationDestination.NewLocation(location: selectedLocation))
+    }
+    
+    private func updateHomeConsumptionPrices() {
+        for homeConsumption in homeConsumptionsInTimeBox {
+            Task {
+                try? await homeConsumption.refreshPrices()
+            }
+        }
+    }
+    
+    private func updateHomeConsumptionConsumptions() {
+        for homeConsumption in homeConsumptionsInTimeBox {
+            Task {
+                try? await homeConsumption.refreshConsumptions()
+            }
+        }
     }
 }

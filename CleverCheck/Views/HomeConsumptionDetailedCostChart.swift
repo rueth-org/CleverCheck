@@ -27,9 +27,6 @@ struct HomeConsumptionDetailedCostChart: View {
                     )
                 }
                 .chartYAxisLabel(settings.currencyIdentifier)
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 6))
-                }
                 .padding()
             }
         }

@@ -436,28 +436,8 @@ struct HomeConsumptionEditor: View {
 
     @MainActor
     private func refreshPrices(for homeConsumption: HomeConsumption) async {
-        guard
-            let location = homeConsumption.associatedLocation,
-            let serviceName = location.powerPriceServiceName,
-            let serviceType = PowerPriceDataService.shared.findProviderType(named: serviceName)
-        else {
-            return
-        }
-        
-        var prices = homeConsumption.prices ?? HomeConsumption.PowerPrices(
-            currency: UserSettings.shared.currencyIdentifier,
-            includingVAT: serviceType.includingVAT,
-            granularity: serviceType.granularity,
-            fixedPrices: [:],
-            variablePrices: [:]
-        )
-        
         do {
-            try await prices.updatePrices(
-                for: homeConsumption,
-                resolutionMinutes: serviceType.granularity.resolutionMinutes
-            )
-            homeConsumption.prices = prices
+            try await homeConsumption.refreshPrices()
             try modelContext.save()
         } catch {
             debugPrint("Failed to update prices for '\(homeConsumption.name)': \(error.localizedDescription)")
@@ -466,24 +446,8 @@ struct HomeConsumptionEditor: View {
 
     @MainActor
     private func refreshConsumptions(for homeConsumption: HomeConsumption) async {
-        guard
-            homeConsumption.consumptions != nil,
-            let refreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount),
-            !refreshToken.isEmpty
-        else {
-            return
-        }
-        
         do {
-            let accessToken = try await ElOverblikAPIClient.shared.accessToken(refreshToken: refreshToken)
-            guard let granularity = homeConsumption.consumptions?.granularity else {
-                return
-            }
-            try await homeConsumption.updateConsumptions(
-                accessToken: accessToken,
-                granularity: granularity,
-                mergePolicy: .replaceInRange
-            )
+            try await homeConsumption.refreshConsumptions()
             try modelContext.save()
         } catch {
             debugPrint("Failed to update consumptions for '\(homeConsumption.name)': \(error.localizedDescription)")

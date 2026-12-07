@@ -27,9 +27,6 @@ struct HomeConsumptionDetailedConsumptionChart: View {
                     )
                 }
                 .chartYAxisLabel(settings.energyUnitSymbol)
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 6))
-                }
                 .padding()
             }
         }
