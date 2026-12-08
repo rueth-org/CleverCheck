@@ -12,19 +12,26 @@ extension HomeConsumption {
     /// Calculates absolute costs by period and component from the stored consumption and price time series.
     /// Variable components are multiplied by consumption; fixed components are prorated over each source period.
     /// If the requested aggregation is broader than the available data, all available data is returned in one bucket.
-    func absoluteCost(for aggregation: Aggregation) -> [Date: [String: Cost]] {
+    func absoluteCost(
+        for aggregation: Aggregation,
+        in requestedPeriod: (start: Date, end: Date)? = nil
+    ) -> [Date: [String: Cost]] {
         guard validUntil > validFrom else { return [:] }
         guard let prices else { return [:] }
 
         let calendar = Calendar.current
+        let calculationStart = max(validFrom, requestedPeriod?.start ?? validFrom)
+        let calculationEnd = min(validUntil, requestedPeriod?.end ?? validUntil)
+        guard calculationEnd > calculationStart else { return [:] }
+
         let consumptionPeriods: [Period<Double>]
         if let consumptions {
             consumptionPeriods = consumptions.consumptionsKWh.compactMap { date, value in
                 guard
                     let end = date.addingPeriod(consumptions.granularity, calendar: calendar),
                     end > date,
-                    end > validFrom,
-                    date < validUntil
+                    end > calculationStart,
+                    date < calculationEnd
                 else {
                     return nil
                 }
@@ -35,7 +42,13 @@ extension HomeConsumption {
             consumptionPeriods = []
         }
 
-        let priceStarts = Set(prices.fixedPrices.keys).union(prices.variablePrices.keys).sorted()
+        let fixedStartBeforeRange = prices.fixedPrices.keys.filter { $0 <= calculationStart }.max()
+        let variableStartBeforeRange = prices.variablePrices.keys.filter { $0 <= calculationStart }.max()
+        let priceStarts = Set(
+            [fixedStartBeforeRange, variableStartBeforeRange].compactMap { $0 }
+                + prices.fixedPrices.keys.filter { $0 >= calculationStart }
+                + prices.variablePrices.keys.filter { $0 >= calculationStart }
+        ).sorted()
         var currentFixedPrices: [String: Double] = [:]
         var currentVariablePrices: [String: Double] = [:]
         let includingVAT = UserSettings.shared.displayGrossPrices
@@ -59,8 +72,8 @@ extension HomeConsumption {
             guard
                 let end = date.addingPeriod(prices.granularity, calendar: calendar),
                 end > date,
-                end > validFrom,
-                date < validUntil
+                end > calculationStart,
+                date < calculationEnd
             else {
                 return nil
             }
@@ -72,13 +85,8 @@ extension HomeConsumption {
         }
         guard !pricePeriods.isEmpty else { return [:] }
 
-        let priceStart = pricePeriods.map(\.start).min()!
-        let priceEnd = pricePeriods.map(\.end).max()!
-        let dataStart = min(consumptionPeriods.map(\.start).min() ?? priceStart, priceStart)
-        let dataEnd = max(consumptionPeriods.map(\.end).max() ?? priceEnd, priceEnd)
-        let rangeStart = max(validFrom, dataStart)
-        let rangeEnd = min(validUntil, dataEnd)
-        guard rangeEnd > rangeStart else { return [:] }
+        let rangeStart = calculationStart
+        let rangeEnd = calculationEnd
 
         var result: [Date: [String: Double]] = [:]
         var current = rangeStart

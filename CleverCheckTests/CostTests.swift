@@ -71,6 +71,40 @@ struct CostTests {
         #expect(costs.values.first?["variable"]?.amount == 3)
     }
 
+    @Test("Absolute cost can be limited to a requested period")
+    func testAbsoluteCostUsesRequestedPeriod() async throws {
+        let start = Date(timeIntervalSince1970: 0)
+        let requestedStart = start.addingTimeInterval(1800)
+        let requestedEnd = start.addingTimeInterval(3600)
+        let home = HomeConsumption(
+            name: "Test",
+            validFrom: start,
+            validUntil: start.addingTimeInterval(7200),
+            consumption: .init(value: 2, unit: .kilowattHours)
+        )
+        home.consumptions = .init(
+            meteringPointID: "",
+            granularity: .hourly,
+            consumptionsKWh: [start: 2, start.addingTimeInterval(3600): 2]
+        )
+        home.prices = .init(
+            currency: "EUR",
+            includingVAT: true,
+            granularity: .hour,
+            fixedPrices: [start: ["fixed": 1]],
+            variablePrices: [start: ["variable": 3]]
+        )
+
+        let costs = home.absoluteCost(
+            for: .hour,
+            in: (start: requestedStart, end: requestedEnd)
+        )
+
+        #expect(costs.count == 1)
+        #expect(costs.values.first?["fixed"]?.amount == 0.5)
+        #expect(costs.values.first?["variable"]?.amount == 3)
+    }
+
     @Test("Initialization sets amount and currency")
     func testInit() async throws {
         let cost = Cost(amount: 10.0, currency: "USD")

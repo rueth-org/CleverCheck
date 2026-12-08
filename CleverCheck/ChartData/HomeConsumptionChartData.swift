@@ -56,7 +56,10 @@ extension Location {
                 aggregation: aggregation
             )
 
-            for (date, components) in homeConsumption.absoluteCost(for: aggregation)
+            for (date, components) in homeConsumption.absoluteCost(
+                for: aggregation,
+                in: timePeriod
+            )
             where date >= timePeriod.start && date <= timePeriod.end {
                 for (label, cost) in components {
                     costsByDate[date, default: [:]][label] =
