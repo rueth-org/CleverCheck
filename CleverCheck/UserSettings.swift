@@ -133,6 +133,7 @@ final class UserSettings: ObservableObject {
     @AppStorage("referenceSOC") var referenceSOC: Double = 0.8
     @AppStorage("disableCache") var disableCache: Bool = false
     
+    // TODO: Remove
     @AppStorage("useRelatedConsumptions") private var useRelatedConsumptionsRaw: Bool = true {
         didSet {
             // If AppStorage (UserDefaults) changed externally, reflect the change to the published property
@@ -150,6 +151,7 @@ final class UserSettings: ObservableObject {
         }
     }
 
+    // TODO: Remove
     @AppStorage("useCalculatedValues") private var useCalculatedValuesRaw: Bool = true {
         didSet {
             // If AppStorage (UserDefaults) changed externally, reflect the change to the published property
@@ -163,6 +165,24 @@ final class UserSettings: ObservableObject {
             // Sync to AppStorage backing value when changed from code
             if useCalculatedValuesRaw != useCalculatedValues {
                 useCalculatedValuesRaw = useCalculatedValues
+            }
+        }
+    }
+    
+    @AppStorage("valueSource") private var valueSourceRaw: String = "automatic" {
+        didSet {
+            // If AppStorage (UserDefaults) changed externally, reflect the change to the published property
+            let newValue = HomeConsumption.ValueSource.init(rawValue: valueSourceRaw) ?? .automatic
+            if valueSource != newValue {
+                valueSource = newValue
+            }
+        }
+    }
+    @Published var valueSource: HomeConsumption.ValueSource = .automatic {
+        didSet {
+            // Sync to AppStorage backing value when changed from code
+            if valueSourceRaw != valueSource.rawValue {
+                valueSourceRaw = valueSource.rawValue
             }
         }
     }

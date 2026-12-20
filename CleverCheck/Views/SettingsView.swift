@@ -105,6 +105,19 @@ struct SettingsView: View {
                             .font(.footnote)
                             .padding(.vertical)
                     }
+                    
+                    VStack {
+                        Picker("Data source", selection: $userSettings.valueSource) {
+                            ForEach(HomeConsumption.ValueSource.allCases, id: \.self) { source in
+                                Text(source.description).tag(source)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        
+                        Text("When using invoiced values, home consumptions and cost are calculated based on the entered values (most probably from an invoice). When using calculated values, the app tries to get measured values from a public data source (if configured) and processes related charging sessions to calculate home consumption and cost. When set to 'automatic', it tries to first calculate and falls back to invoice values.")
+                            .font(.footnote)
+                            .padding(.vertical)
+                    }
                 }
 
                 Section(header: Text("ElOverblik")) {

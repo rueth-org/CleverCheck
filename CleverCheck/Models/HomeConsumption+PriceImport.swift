@@ -8,7 +8,7 @@
 import Foundation
 
 extension HomeConsumption {
-    /// Calculates the cost per kWh for the home consumption over a given time range and resolution. This function uses the associated PowerPrices to calculate the cost per kWh for each time interval within the specified range.
+    /// Calculates the cost per kWh for the home consumption over a given time range and resolution, using a public source if configured.
     /// - Parameters:
     ///   - startTime: The start date of the time range for which to calculate the cost per kWh.
     ///   - endTime: The end date of the time range for which to calculate the cost per kWh.
@@ -18,12 +18,84 @@ extension HomeConsumption {
         guard let prices else {
             return [:]
         }
-        return try await prices.costPerKWh(
-            for: self,
-            startTime: startTime,
-            endTime: endTime,
-            resolutionMinutes: resolutionMinutes
-        )
+        
+        guard let location = self.associatedLocation else {
+            throw PowerPriceDataService.EnergyDataError.noLocation
+        }
+
+        let totalDuration = self.validUntil.timeIntervalSince(self.validFrom)
+        guard totalDuration > 0 else {
+            throw PowerPriceDataService.EnergyDataError.cannotDetermineDuration
+        }
+
+        guard let priceElements = self.priceElements else {
+            return [:]
+        }
+        let includedPriceElements = priceElements.filter { $0.excludeFromSimulation == false }
+
+        let priceElementsOnce = includedPriceElements.filter {
+            if case .once = $0.type { return true } else { return false }
+        }
+        let priceElementsDaily = includedPriceElements.filter {
+            if case .daily = $0.type { return true } else { return false }
+        }
+        let priceElementsSpecific = includedPriceElements.filter {
+            if case .byConsumption(_) = $0.type { return true } else { return false }
+        }
+
+        let energyDataService = PowerPriceDataService.shared
+        let energyPrices = try await energyDataService.dayAheadPrices(for: location, from: startTime, to: endTime)
+
+        let intervalSeconds = 60 * Double(resolutionMinutes)
+        var currentTime = startTime
+        var result = [Date: (fixed: [String: Cost], variable: [String: Cost])]()
+
+        while currentTime < endTime {
+            var fixedEntries = [String: Cost]()
+
+            let proportion = intervalSeconds / totalDuration
+            for priceElement in priceElementsOnce {
+                fixedEntries[priceElement.label] = Cost(
+                    amount: priceElement.getConvertedCost().value.amount * proportion,
+                    currency: prices.currency
+                )
+            }
+
+            let dailyProportion = intervalSeconds / 86_400
+            for priceElement in priceElementsDaily {
+                fixedEntries[priceElement.label] = Cost(
+                    amount: priceElement.getConvertedCost().value.amount * dailyProportion,
+                    currency: prices.currency
+                )
+            }
+
+            var variableEntries = [String: Cost]()
+
+            if let price = energyPrices.first(where: {
+                $0.timeUTC <= currentTime &&
+                currentTime < $0.timeUTC.addingTimeInterval(Double($0.granularity.resolutionMinutes) * 60)
+            }) {
+                variableEntries[NSLocalizedString("Power Price", comment: "")] = price.pricePerKWh.converted(to: prices.currency) ?? price.pricePerKWh
+            } else {
+                // If there is no energy price for this time, we skip it
+                currentTime = currentTime.addingTimeInterval(intervalSeconds)
+                continue
+            }
+
+            let tempEndTime = currentTime.addingTimeInterval(intervalSeconds)
+            for priceElement in priceElementsSpecific {
+                let seasonalCost = priceElement.getConvertedCost(
+                    startTime: currentTime,
+                    endTime: tempEndTime
+                ).value
+                variableEntries[priceElement.label] = seasonalCost.converted(to: prices.currency) ?? seasonalCost
+            }
+
+            result[currentTime] = (fixed: fixedEntries, variable: variableEntries)
+            currentTime = currentTime.addingTimeInterval(intervalSeconds)
+        }
+
+        return result
     }
     
     func refreshPrices() async throws {
@@ -43,9 +115,16 @@ extension HomeConsumption {
             variablePrices: [:]
         )
         
-        try await prices.updatePrices(
-            for: self,
+        let updatedPriceBlocks = try await costPerKWh(
+            startTime: validFrom,
+            endTime: validUntil,
             resolutionMinutes: serviceType.granularity.resolutionMinutes
+        )
+        try await prices.updatePrices(
+            updatedPriceBlocks,
+            resolutionMinutes: serviceType.granularity.resolutionMinutes,
+            homeConsumptionValidFrom: validFrom,
+            homeConsumptionValidTo: validUntil
         )
         self.prices = prices
     }

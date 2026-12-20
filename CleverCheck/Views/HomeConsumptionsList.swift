@@ -31,34 +31,15 @@ struct HomeConsumptionsList: View {
         } else {
             List {
                 ForEach(groupedByMonths.keys.sorted(by: { $0 > $1 }), id: \.self) { month in
-                    let costForMonth = cost(for: month)
                     Section(header: Text(month, format: UserSettings.shared.displayDateFormatInSection)) {
-                        // The total cost for the month
-                        HStack {
-                            Text("Total:")
-                            Spacer()
-                            Text((costForMonth.home + costForMonth.charging).formatted())
-                        }
-                        
                         // The list of home consumptions ending this month
                         ForEach(groupedByMonths[month]!, id: \.self) { homeConsumption in
-                            let cost = homeConsumption.totalCost(
-                                includingVAT: UserSettings.shared.displayGrossPrices,
-                                useRelatedConsumptions: UserSettings.shared.useRelatedConsumptions,
-                                reduceTotalBy: nil,
-                                valueSource: UserSettings.shared.useCalculatedValues ? .calculated : .invoice
-                            )
                             NavigationLink(value: HomeConsumptionsView.NavigationDestination.EditConsumption(homeConsumption: homeConsumption)) {
                                 VStack(alignment: .leading) {
                                     Text("\(homeConsumption.name) (\(homeConsumption.consumptionType.description))")
-                                    HStack {
-                                        //Display dateoFrm - dateUntil  inshort format
-                                        Text("\(homeConsumption.validFrom, format: UserSettings.shared.displayDateFormat) - \(homeConsumption.validUntil, format: UserSettings.shared.displayDateFormat)")
-                                        Spacer()
-                                        Text((cost.home + cost.charging).formatted())
-                                            .font(.subheadline)
-                                            .foregroundColor(.secondary)
-                                    }
+                                        
+                                    //Display validFrom - validUntil in short format
+                                    Text("\(homeConsumption.validFrom, format: UserSettings.shared.displayDateFormat) - \(homeConsumption.validUntil, format: UserSettings.shared.displayDateFormat)")
                                     .font(.subheadline)
                                     .foregroundColor(.secondary)
                                 }
@@ -149,22 +130,5 @@ struct HomeConsumptionsList: View {
             modelContext.delete(homeConsumption)
         }
         try? modelContext.save()
-    }
-    
-    private func cost(for month: Date) -> (home: Cost, charging: Cost) {
-        let monthString = UserSettings.shared.groupingDateFormatter.string(from: month)
-        var home: Cost = .init(amount: 0.0)
-        var charging: Cost = .init(amount: 0.0)
-        for homeConsumption in homeConsumptions {
-            let costPerMonth = homeConsumption.costPerMonth(
-                includingVAT: UserSettings.shared.displayGrossPrices,
-                useRelatedConsumptions: UserSettings.shared.useRelatedConsumptions,
-                reduceTotalBy: nil,
-                valueSource: UserSettings.shared.useCalculatedValues ? .calculated : .invoice
-            )[monthString] ?? (home: .init(amount: 0.0), charging: .init(amount: 0.0))
-            home += costPerMonth.home
-            charging += costPerMonth.charging
-        }
-        return (home: home, charging: charging)
     }
 }

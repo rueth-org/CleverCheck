@@ -10,6 +10,7 @@ import SwiftData
 import Charts
 
 struct HomeViewChart: View {
+    typealias PeriodData = HomeConsumption.PeriodDTO
     private struct AggregatedData: GraphItem {
         let value: Double
         let legendLabel: String
@@ -25,22 +26,24 @@ struct HomeViewChart: View {
     var timeBox: TimeBox
     
     @State private var showHomeData: Bool = true
-    @State private var showHomeRefundedData: Bool = true
     @State private var showChargingData: Bool = true
     @State private var showChargingRefundedData: Bool = true
     @State private var showRefundingOtherPlanData: Bool = true
-    @State private var selectedDataSource: DataSource = .invoice
-
-    enum DataSource: String, CaseIterable {
-        case invoice
-        case detailed
-
-        var title: String {
-            switch self {
-            case .invoice: return NSLocalizedString("Invoice", comment: "")
-            case .detailed: return NSLocalizedString("Detailed", comment: "")
-            }
-        }
+    @State private var data: [PeriodData] = []
+    
+    private var filteredHomeData: [PeriodData] {
+        // Build a set of allowed types according to the five filter flags.
+        var allowedTypes = Set<HomeConsumption.ConsumptionType>()
+        if showHomeData { allowedTypes.insert(.home) }
+        if showChargingData { allowedTypes.insert(.charging) }
+        if showChargingRefundedData { allowedTypes.insert(.chargingRefunded) }
+        if showRefundingOtherPlanData { allowedTypes.insert(.refundingOtherPlan) }
+        
+        // If no filter is selected, return an empty array (nothing to show)
+        if allowedTypes.isEmpty { return [] }
+        
+        // Return only items that match the allowed types
+        return data.filter { allowedTypes.contains($0.consumptionType) }
     }
 
     // pending tap location relative to the TapLocationView bounds
@@ -53,41 +56,37 @@ struct HomeViewChart: View {
 
     // Optional callback invoked when a bar is tapped; receives the x-axis key (month) as String
     var onBarTap: ((String) -> Void)? = nil
-
-    private var data: [Location.Data] {
-        location.data(
-            in: timeBox,
-            useRelatedConsumption: settings.useRelatedConsumptions,
-            valueSource: settings.useCalculatedValues ? .calculated : .invoice,
-            modelContext: modelContext
-        )
-    }
     
     var body: some View {
         VStack(spacing: 8) {
             invoiceChart
         }
         .toolbar {
-            if selectedDataSource == .invoice {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showingFilterSelection.toggle()
-                    } label: {
-                        Label("Filter", systemImage: "slider.horizontal.3")
-                    }
-                    .tint(noFiltersOn(Set(data.map { $0.dataType })) ? .primary : .blue)
-                    .sheet(isPresented: $showingFilterSelection) {
-                        invoiceFilterSheet
-                    }
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    showingFilterSelection.toggle()
+                } label: {
+                    Label("Filter", systemImage: "slider.horizontal.3")
                 }
+                .tint(noFiltersOn(Set(data.map { $0.consumptionType })) ? .primary : .blue)
+                .sheet(isPresented: $showingFilterSelection) {
+                    invoiceFilterSheet
+                }
+            }
+        }
+        .onAppear {
+            Task {
+                data = await location.data(
+                    in: timeBox,
+                    modelContext: modelContext
+                )
             }
         }
     }
 
     private var invoiceChart: some View {
         // Capture filtered data once to avoid multiple computed-property evaluations
-        let data = self.data
-        let filteredData = filteredHomeData(from: data)
+        let filteredData = filteredHomeData
         let sortedData = filteredData.sorted()
 
         let tabViews: [AnyView] = [
@@ -102,13 +101,10 @@ struct HomeViewChart: View {
 
     private var invoiceFilterSheet: some View {
         ChartFiltersSheet<Text>(toggles: {
-            let presentTypes = Set(data.map { $0.dataType })
+            let presentTypes = Set(data.map { $0.consumptionType })
             var toggles = [Toggle<Text>]()
             if presentTypes.contains(.home) {
                 toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.home.rawValue, comment: ""), isOn: $showHomeData))
-            }
-            if presentTypes.contains(.homeRefunded) {
-                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.homeRefunded.rawValue, comment: ""), isOn: $showHomeRefundedData))
             }
             if presentTypes.contains(.charging) {
                 toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.charging.rawValue, comment: ""), isOn: $showChargingData))
@@ -123,7 +119,7 @@ struct HomeViewChart: View {
         }())
     }
     
-    fileprivate func readTappedPosition(_ proxy: ChartProxy, aggregatedSums: [(timeKey: String, sum: Double)], data: [Location.Data]) -> GeometryReader<some View> {
+    fileprivate func readTappedPosition(_ proxy: ChartProxy, aggregatedSums: [(timeKey: String, sum: Double)], data: [PeriodData]) -> GeometryReader<some View> {
         return GeometryReader { geometry in
             ZStack {
                 if let plotFrameAnchor = proxy.plotFrame {
@@ -174,7 +170,6 @@ struct HomeViewChart: View {
     private func noFiltersOn(_ presentTypes: Set<HomeConsumption.ConsumptionType>) -> Bool {
         var noFiltersOn = true
         if presentTypes.contains(.home) && !showHomeData { noFiltersOn = false }
-        if presentTypes.contains(.homeRefunded) && !showHomeRefundedData { noFiltersOn = false }
         if presentTypes.contains(.charging) && !showChargingData { noFiltersOn = false }
         if presentTypes.contains(.chargingRefunded) && !showChargingRefundedData { noFiltersOn = false }
         if presentTypes.contains(.refundingOtherPlan) && !showRefundingOtherPlanData { noFiltersOn = false }
@@ -190,111 +185,66 @@ struct HomeViewChart: View {
     }
     
     @ViewBuilder
-    private func consumptionBarChart(_ data: [Location.Data], _ sortedData: [Location.Data]) -> some View {
-        if timeBox.selectedResolution == .yearly {
-            // Compute aggregated sums from the single captured data set
-            let aggregatedEnergySumsLocal: [(timeKey: String, sum: Double)] = {
-                let grouped = Dictionary(grouping: sortedData) { $0.displayKey }
-                return grouped.map { key, values in
-                    (timeKey: key, sum: values.reduce(0) { acc, item in acc + item.consumption.converted(to: .kilowattHours).value })
-                }
-            }()
-    
-            VStack {
-                Text("Consumption")
-                    .font(.headline)
-                    .padding(.top)
-                    .padding(.horizontal)
-                if sortedData.isEmpty {
-                    Text("No consumption data available for this period.")
-                        .italic()
-                        .padding()
-                    Spacer()
-                } else {
-                    Chart {
-                        ForEach(sortedData, id: \.id) { dataSet in
-                            BarMark(
-                                x: .value("Month", dataSet.displayKey),
-                                y: .value("Consumption", dataSet.consumption.value)
-                            )
-                            .foregroundStyle(by: .value("Data Type", NSLocalizedString(dataSet.dataType.rawValue, comment: "")))
-                        }
-                        
-                        ForEach(aggregatedEnergySumsLocal, id: \.timeKey) { item in
-                            PointMark(
-                                x: .value("Month", item.timeKey),
-                                y: .value("Total", item.sum)
-                            )
-                            .symbol(.circle)
-                            .opacity(0)
-                            .annotation(position: .top, alignment: .center) {
-                                Group {
-                                    Text(UserSettings.shared.format(item.sum, withSignificantDigits: 3))
-                                }
-                                .font(.caption)
-                                .foregroundColor(.black)
-                                .padding(4)
-                                .background(Color.white.opacity(0.8))
-                                .cornerRadius(6)
-                            }
-                        }
-                    }
-                    .chartYAxisLabel(UserSettings.shared.energyUnitSymbol)
-                    .chartForegroundStyleScale(range: displayColors(for: sortedData))
-                    .chartLegend(.visible)
-                    .chartOverlay { proxy in
-                        readTappedPosition(proxy, aggregatedSums: aggregatedEnergySumsLocal, data: data)
-                    }
-                }
+    private func consumptionBarChart(_ data: [PeriodData], _ sortedData: [PeriodData]) -> some View {
+        // Compute aggregated sums from the single captured data set
+        let aggregatedEnergySumsLocal: [(timeKey: String, sum: Double)] = {
+            let grouped = Dictionary(grouping: sortedData) { $0.displayKey }
+            return grouped.map { key, values in
+                (timeKey: key, sum: values.reduce(0) { acc, item in acc + item.consumption.converted(to: .kilowattHours).value })
             }
-        } else if timeBox.selectedResolution == .monthly {
-            VStack {
-                Picker("Data source", selection: $selectedDataSource) {
-                    ForEach(DataSource.allCases, id: \.self) { source in
-                        Text(source.title).tag(source)
-                    }
-                }
-                .pickerStyle(.segmented)
+        }()
+
+        VStack {
+            Text("Consumption")
+                .font(.headline)
+                .padding(.top)
                 .padding(.horizontal)
-                
-                Text("Consumption")
-                    .font(.headline)
-                    .padding(.top)
-                    .padding(.horizontal)
-                
-                if selectedDataSource == .invoice {
-                    HomeConsumptionWaterfallChart(
-                        location: location,
-                        timeBox: timeBox,
-                        chartType: .consumption
-                    )
-                } else {
-                    HomeConsumptionDetailedConsumptionChart(
-                        location: location,
-                        timeBox: timeBox
-                    )
+            if sortedData.isEmpty {
+                Text("No consumption data available for this period.")
+                    .italic()
+                    .padding()
+                Spacer()
+            } else {
+                Chart {
+                    ForEach(sortedData, id: \.id) { dataSet in
+                        BarMark(
+                            x: .value("Month", dataSet.displayKey),
+                            y: .value("Consumption", dataSet.consumption.value)
+                        )
+                        .foregroundStyle(by: .value("Data Type", NSLocalizedString(dataSet.consumptionType.rawValue, comment: "")))
+                    }
+                    
+                    ForEach(aggregatedEnergySumsLocal, id: \.timeKey) { item in
+                        PointMark(
+                            x: .value("Month", item.timeKey),
+                            y: .value("Total", item.sum)
+                        )
+                        .symbol(.circle)
+                        .opacity(0)
+                        .annotation(position: .top, alignment: .center) {
+                            Group {
+                                Text(UserSettings.shared.format(item.sum, withSignificantDigits: 3))
+                            }
+                            .font(.caption)
+                            .foregroundColor(.black)
+                            .padding(4)
+                            .background(Color.white.opacity(0.8))
+                            .cornerRadius(6)
+                        }
+                    }
+                }
+                .chartYAxisLabel(UserSettings.shared.energyUnitSymbol)
+                .chartForegroundStyleScale(range: displayColors(for: sortedData))
+                .chartLegend(.visible)
+                .chartOverlay { proxy in
+                    readTappedPosition(proxy, aggregatedSums: aggregatedEnergySumsLocal, data: data)
                 }
             }
-        } else if timeBox.selectedResolution == .daily {
-            VStack {
-                Text("Consumption")
-                    .font(.headline)
-                    .padding(.top)
-                    .padding(.horizontal)
-                
-                HomeConsumptionDetailedConsumptionChart(
-                    location: location,
-                    timeBox: timeBox
-                )
-            }
-        } else {
-            Text("Please select a year or month.")
-                .italic()
         }
     }
     
     @ViewBuilder
-    private func energyChart(_ filteredHomeData: [Location.Data]) -> some View {
+    private func energyChart(_ filteredHomeData: [PeriodData]) -> some View {
         VStack {
             Text("Total consumption")
                 .font(.headline)
@@ -303,7 +253,7 @@ struct HomeViewChart: View {
 
             // Aggregate filteredHomeData by dataType so the sector chart shows two sectors
             let unit = UserSettings.shared.energyUnit
-            let grouped = Dictionary(grouping: filteredHomeData, by: { $0.dataType })
+            let grouped = Dictionary(grouping: filteredHomeData, by: { $0.consumptionType })
             let aggregated: [AggregatedData] = grouped.map { (key, values) in
                 let total = values.reduce(0.0) { acc, item in
                     acc + item.consumption.converted(to: unit).value
@@ -353,112 +303,67 @@ struct HomeViewChart: View {
     }
     
     @ViewBuilder
-    private func costBarChart(_ data: [Location.Data], _ sortedData: [Location.Data]) -> some View {
-        if timeBox.selectedResolution == .yearly {
-            // Compute aggregated cost sums from the single captured data set
-            let aggregatedCostSumsLocal: [(timeKey: String, sum: Double)] = {
-                let currency = UserSettings.shared.currencyIdentifier
-                let grouped = Dictionary(grouping: sortedData) { $0.displayKey }
-                return grouped.map { key, values in
-                    (timeKey: key, sum: values.reduce(0) { acc, item in acc + (item.cost.converted(to: currency)?.amount ?? 0.0) })
-                }
-            }()
+    private func costBarChart(_ data: [PeriodData], _ sortedData: [PeriodData]) -> some View {
+        // Compute aggregated cost sums from the single captured data set
+        let aggregatedCostSumsLocal: [(timeKey: String, sum: Double)] = {
+            let currency = UserSettings.shared.currencyIdentifier
+            let grouped = Dictionary(grouping: sortedData) { $0.displayKey }
+            return grouped.map { key, values in
+                (timeKey: key, sum: values.reduce(0) { acc, item in acc + (item.totalCost.converted(to: currency)?.amount ?? 0.0) })
+            }
+        }()
 
-            VStack {
-                Text("Cost")
-                    .font(.headline)
-                    .padding(.top)
-                    .padding(.horizontal)
-                if sortedData.isEmpty {
-                    Text("No cost data available for this period.")
-                        .italic()
-                        .padding()
-                    Spacer()
-                } else {
-                    Chart {
-                        ForEach(sortedData, id: \.id) { dataSet in
-                            BarMark(
-                                x: .value("Month", dataSet.displayKey),
-                                y: .value("Cost", dataSet.cost.amount)
-                            )
-                            .foregroundStyle(by: .value("Data Type", NSLocalizedString(dataSet.dataType.rawValue, comment: "")))
-                        }
-                        
-                        ForEach(aggregatedCostSumsLocal, id: \.timeKey) { item in
-                            PointMark(
-                                x: .value("Month", item.timeKey),
-                                y: .value("Total", item.sum)
-                            )
-                            .symbol(.circle)
-                            .opacity(0)
-                            .annotation(position: .top, alignment: .center) {
-                                Group {
-                                    Text(UserSettings.shared.format(item.sum, withSignificantDigits: 3))
-                                }
-                                .font(.caption)
-                                .foregroundColor(.black)
-                                .padding(4)
-                                .background(Color.white.opacity(0.8))
-                                .cornerRadius(6)
-                            }
-                        }
-                    }
-                    .chartYAxisLabel(UserSettings.shared.currencyIdentifier)
-                    .chartForegroundStyleScale(range: displayColors(for: sortedData))
-                    .chartLegend(.visible)
-                    .chartOverlay { proxy in
-                        readTappedPosition(proxy, aggregatedSums: aggregatedCostSumsLocal, data: data)
-                    }
-                }
-            }
-        } else if timeBox.selectedResolution == .monthly {
-            VStack {
-                Picker("Data source", selection: $selectedDataSource) {
-                    ForEach(DataSource.allCases, id: \.self) { source in
-                        Text(source.title).tag(source)
-                    }
-                }
-                .pickerStyle(.segmented)
+        VStack {
+            Text("Cost")
+                .font(.headline)
+                .padding(.top)
                 .padding(.horizontal)
-                
-                Text("Cost")
-                    .font(.headline)
-                    .padding(.top)
-                    .padding(.horizontal)
-                
-                if selectedDataSource == .invoice {
-                    HomeConsumptionWaterfallChart(
-                        location: location,
-                        timeBox: timeBox,
-                        chartType: .cost
-                    )
-                } else {
-                    HomeConsumptionDetailedCostChart(
-                        location: location,
-                        timeBox: timeBox
-                    )
+            if sortedData.isEmpty {
+                Text("No cost data available for this period.")
+                    .italic()
+                    .padding()
+                Spacer()
+            } else {
+                Chart {
+                    ForEach(sortedData, id: \.id) { dataSet in
+                        BarMark(
+                            x: .value("Month", dataSet.displayKey),
+                            y: .value("Cost", dataSet.totalCost.amount)
+                        )
+                        .foregroundStyle(by: .value("Data Type", NSLocalizedString(dataSet.consumptionType.rawValue, comment: "")))
+                    }
+                    
+                    ForEach(aggregatedCostSumsLocal, id: \.timeKey) { item in
+                        PointMark(
+                            x: .value("Month", item.timeKey),
+                            y: .value("Total", item.sum)
+                        )
+                        .symbol(.circle)
+                        .opacity(0)
+                        .annotation(position: .top, alignment: .center) {
+                            Group {
+                                Text(UserSettings.shared.format(item.sum, withSignificantDigits: 3))
+                            }
+                            .font(.caption)
+                            .foregroundColor(.black)
+                            .padding(4)
+                            .background(Color.white.opacity(0.8))
+                            .cornerRadius(6)
+                        }
+                    }
+                }
+                .chartYAxisLabel(UserSettings.shared.currencyIdentifier)
+                .chartForegroundStyleScale(range: displayColors(for: sortedData))
+                .chartLegend(.visible)
+                .chartOverlay { proxy in
+                    readTappedPosition(proxy, aggregatedSums: aggregatedCostSumsLocal, data: data)
                 }
             }
-        } else if timeBox.selectedResolution == .daily {
-            VStack {
-                Text("Cost")
-                    .font(.headline)
-                    .padding(.top)
-                    .padding(.horizontal)
-                
-                HomeConsumptionDetailedCostChart(
-                    location: location,
-                    timeBox: timeBox
-                )
-            }
-        } else {
-            Text("Please select a year or month.")
-                .italic()
         }
     }
     
     @ViewBuilder
-    private func costChart(_ filteredHomeData: [Location.Data]) -> some View {
+    private func costChart(_ filteredHomeData: [PeriodData]) -> some View {
         VStack {
             Text("Total cost")
                 .font(.headline)
@@ -467,10 +372,10 @@ struct HomeViewChart: View {
 
             // Aggregate filteredHomeData by dataType so the sector chart shows two sectors
             let currency = UserSettings.shared.currencyIdentifier
-            let grouped = Dictionary(grouping: filteredHomeData, by: { $0.dataType })
+            let grouped = Dictionary(grouping: filteredHomeData, by: { $0.consumptionType })
             let aggregated: [AggregatedData] = grouped.map { (key, values) in
                 let total = values.reduce(0.0) { acc, item in
-                    acc + (item.cost.converted(to: currency)?.amount ?? 0.0)
+                    acc + (item.totalCost.converted(to: currency)?.amount ?? 0.0)
                 }
                 return AggregatedData(value: total, legendLabel: NSLocalizedString(key.rawValue, comment: ""), displayColor: key.color())
             }
@@ -504,7 +409,7 @@ struct HomeViewChart: View {
                         if let anchor = chartProxy.plotFrame {
                             let frame = geometry[anchor]
                             VStack {
-                                Text(filteredHomeData.map(\.cost).reduce(.init(amount: 0, currency: currency), +).converted(to: currency)?.formatted() ?? "-")
+                                Text(filteredHomeData.map(\.totalCost).reduce(.init(amount: 0, currency: currency), +).converted(to: currency)?.formatted() ?? "-")
                                     .font(.headline)
                             }
                             .position(x: frame.midX, y: frame.midY)
@@ -515,20 +420,4 @@ struct HomeViewChart: View {
             }
         }
     }
-    
-    private func filteredHomeData(from data: [Location.Data]) -> [Location.Data] {
-        // Build a set of allowed types according to the five filter flags.
-        var allowedTypes = Set<HomeConsumption.ConsumptionType>()
-        if showHomeData { allowedTypes.insert(.home) }
-        if showHomeRefundedData { allowedTypes.insert(.homeRefunded) }
-        if showChargingData { allowedTypes.insert(.charging) }
-        if showChargingRefundedData { allowedTypes.insert(.chargingRefunded) }
-        if showRefundingOtherPlanData { allowedTypes.insert(.refundingOtherPlan) }
-        
-        // If no filter is selected, return an empty array (nothing to show)
-        if allowedTypes.isEmpty { return [] }
-        
-        // Return only items that match the allowed types
-        return data.filter { allowedTypes.contains($0.dataType) }
-     }
 }

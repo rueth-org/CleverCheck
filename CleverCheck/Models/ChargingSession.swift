@@ -150,6 +150,121 @@ final class ChargingSession: Comparable {
         self.comment = comment
     }
     
+    /// Aggregates the charging session data into time buckets based on the specified period (granularity) and returns a dictionary mapping each bucket's start time to the corresponding energy consumed and cost incurred during that bucket.
+    /// - Parameters:
+    ///   - period: The granularity of the time buckets for aggregation (e.g., minute, quarter, hour, day, month). If nil, the method returns the total energy and cost for the entire charging session, with the month start of the end time as the key.
+    ///   - modelContext: The model context used for any necessary calculations or data fetching.
+    /// - Returns: A dictionary mapping each bucket's start time to the corresponding energy consumed and cost incurred during that bucket, or the total energy and cost for the entire charging session, if start time cannot be determined or period is nil.
+    func aggregatedData(period: PowerPriceGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] {
+        var aggregatedData: [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] = [:]
+        
+        // Resolve the cost used for all buckets once. We only care about direct cost and disregard estimated cost.
+        let costToAggregate: Cost?
+        let totalCost = totalChargingCost
+        if totalCost.amount != 0 {
+            costToAggregate = totalCost
+        } else {
+            costToAggregate = nil
+        }
+        
+        if let period = period, let aggregationStartTime = self.estimatedStartTime {
+            // Calculate the duration of the charging session in seconds
+            let durationSeconds = endTime.timeIntervalSince(aggregationStartTime)
+            guard durationSeconds > 0, chargedEnergyKWh > 0 else {
+                return aggregatedData
+            }
+            
+            // Calculate the energy consumed per second
+            let energyPerSecond = chargedEnergyKWh / durationSeconds
+            
+            // Granularity can either be minute, quarter or hour, and each data bucket needs to start at a defined start, e.g., for quarter, it needs to start at 00, 15, 30 or 45 minutes past the hour. For hour, it needs to start at 00 minutes past the hour. For minute, it can start at any second.
+            let calendar = Calendar.current
+            
+            // The aggregation start time could be any value, but we need to align it to the start of the period for the given granularity
+            let alignedAggregationStartTime: Date
+            switch period {
+            case .minute:
+                alignedAggregationStartTime = aggregationStartTime
+            case .quarter:
+                let minute = calendar.component(.minute, from: aggregationStartTime)
+                let alignedMinute: Int
+                switch minute {
+                case 0...14: alignedMinute = 0
+                case 15...29: alignedMinute = 15
+                case 30...44: alignedMinute = 30
+                case 45...59: alignedMinute = 45
+                default: alignedMinute = 0
+                }
+                alignedAggregationStartTime = calendar.date(bySettingHour: calendar.component(.hour, from: aggregationStartTime), minute: alignedMinute, second: 0, of: aggregationStartTime) ?? aggregationStartTime
+            case .hour:
+                alignedAggregationStartTime = calendar.date(bySettingHour: calendar.component(.hour, from: aggregationStartTime), minute: 0, second: 0, of: aggregationStartTime) ?? aggregationStartTime
+            case .day:
+                alignedAggregationStartTime = calendar.startOfDay(for: aggregationStartTime)
+            case .month:
+                alignedAggregationStartTime = calendar.date(from: calendar.dateComponents([.year, .month], from: aggregationStartTime)) ?? aggregationStartTime
+            }
+            
+            var currentTime = alignedAggregationStartTime
+            
+            while currentTime < endTime {
+                // Determine the end time for the current bucket based on the granularity
+                let bucketEndTime: Date
+                switch period {
+                case .minute:
+                    bucketEndTime = calendar.date(byAdding: .minute, value: 1, to: currentTime) ?? endTime
+                case .quarter:
+                    bucketEndTime = calendar.date(byAdding: .minute, value: 15, to: currentTime) ?? endTime
+                case .hour:
+                    bucketEndTime = calendar.date(byAdding: .hour, value: 1, to: currentTime) ?? endTime
+                case .day:
+                    bucketEndTime = calendar.date(byAdding: .day, value: 1, to: currentTime) ?? endTime
+                case .month:
+                    bucketEndTime = calendar.date(byAdding: .month, value: 1, to: currentTime) ?? endTime
+                }
+                
+                // Ensure we don't go beyond the end time of the charging session
+                let effectiveBucketEndTime = min(bucketEndTime, endTime)
+                
+                // Calculate the duration of the current bucket in seconds; if the aggregation start time is after the current time, we need to clip the duration to the aggregation start time
+                let bucketDurationSeconds = effectiveBucketEndTime.timeIntervalSince(max(currentTime, aggregationStartTime))
+                
+                // Calculate the energy consumed in this bucket
+                let energyInBucket = energyPerSecond * bucketDurationSeconds
+                
+                // Calculate the cost for this bucket based on the selected cost basis and
+                // the proportion of energy consumed in this bucket.
+                let proportionOfEnergy = energyInBucket / chargedEnergyKWh
+                let costInBucket: Cost
+                if let costToAggregate {
+                    costInBucket = Cost(
+                        amount: costToAggregate.amount * proportionOfEnergy,
+                        currency: costToAggregate.currency
+                    )
+                } else {
+                    costInBucket = Cost(amount: 0.0)
+                }
+                
+                // Store the aggregated data for the current bucket
+                aggregatedData[currentTime] = (
+                    energy: Measurement<UnitEnergy>(value: energyInBucket, unit: .kilowattHours),
+                    cost: costInBucket
+                )
+                
+                // Move to the next bucket
+                currentTime = bucketEndTime
+            }
+            
+            // Return the resulting aggregated data
+            return aggregatedData
+        } else {
+            // No aggregation period specified or start time is not available, return the total energy and cost for the entire charging session with the start of the month of the end time as key
+            let calendar = Calendar.current
+            let startOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: endTime)) ?? endTime
+            let totalEnergy = Measurement<UnitEnergy>(value: chargedEnergyKWh, unit: .kilowattHours)
+            return [startOfMonth: (energy: totalEnergy, cost: costToAggregate ?? Cost(amount: 0.0))]
+        }
+    }
+
     func chargedEnergy(in unitEnergy: UnitEnergy) -> Measurement<UnitEnergy> {
         chargedEnergy.converted(to: unitEnergy)
     }

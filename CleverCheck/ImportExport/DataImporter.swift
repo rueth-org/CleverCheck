@@ -201,8 +201,6 @@ public struct DataImporter {
                 switch dto.consumptionType {
                 case .total: consumptionType = .total
                 case .home: consumptionType = .home
-                case .homeDiscount: consumptionType = .homeDiscount
-                case .homeRefunded: consumptionType = .homeRefunded
                 case .charging: consumptionType = .charging
                 case .chargingDiscount: consumptionType = .chargingDiscount
                 case .chargingRefunded: consumptionType = .chargingRefunded

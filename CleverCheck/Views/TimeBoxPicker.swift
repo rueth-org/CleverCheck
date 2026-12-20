@@ -210,6 +210,15 @@ class TimeBox {
         case monthly
         case daily
         case none
+        
+        var granularity: PowerPriceGranularity? {
+            switch self {
+            case .yearly: return .month
+            case .monthly: return .day
+            case .daily: return .hour
+            case .none: return nil
+            }
+        }
     }
     
     var selectedDate: Date

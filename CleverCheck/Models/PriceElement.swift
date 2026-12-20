@@ -97,20 +97,17 @@ final class PriceElement: Identifiable, Equatable {
         }
     }
     
-    func getConvertedCost(valueSource: HomeConsumption.ValueSource, includingVAT: Bool, startTime: Date? = nil, endTime: Date? = nil) -> Cost {
+    func getConvertedCost(startTime: Date? = nil, endTime: Date? = nil) -> (label: String, value: Cost) {
         // If valueSource is calculated or automatic, and a seasonal price, startTime and endTime are available, calculate the average seasonal cost for the given time period. Otherwise, return the entered cost.
-        if valueSource == .calculated || valueSource == .automatic, let startTime, let endTime {
-            return getConvertedSeasonalCost(startTime: startTime, endTime: endTime, includingVAT: includingVAT) ?? getConvertedCost(includingVAT: includingVAT)
+        if UserSettings.shared.valueSource == .calculated || UserSettings.shared.valueSource == .automatic, let startTime, let endTime {
+            return (label: label, value: getConvertedSeasonalCost(startTime: startTime, endTime: endTime) ?? getConvertedCost())
         } else {
-            return getConvertedCost(includingVAT: includingVAT)
+            return (label: label, value: getConvertedCost())
         }
     }
     
-    /// Returns the converted cost in the user's selected currency, either gross or net based on the isGross parameter.
-    /// - Parameter isGross: If true, returns the gross amount; if false, returns the net amount.
-    /// - Returns: The converted cost. If conversion fails, returns the original cost.
-    private func getConvertedCost(includingVAT: Bool) -> Cost {
-        if includingVAT {
+    private func getConvertedCost() -> Cost {
+        if UserSettings.shared.displayGrossPrices {
             return inclVAT(converted)
         } else {
             return exclVAT(converted)
@@ -123,7 +120,7 @@ final class PriceElement: Identifiable, Equatable {
     ///   - endTime: The end time.
     ///   - includingVAT: If true, VAT is included.
     /// - Returns: The average seasonal cost.
-    private func getConvertedSeasonalCost(startTime: Date, endTime: Date, includingVAT: Bool) -> Cost? {
+    private func getConvertedSeasonalCost(startTime: Date, endTime: Date) -> Cost? {
         guard let seasonalPrice else { return nil }
         let durationInMinutes = endTime.timeIntervalSince(startTime) / 60.0
         guard durationInMinutes > 0.0 else { return nil }
@@ -154,7 +151,7 @@ final class PriceElement: Identifiable, Equatable {
         // Calculate the average price
         let averagePrice = Cost(amount: summedPrice / durationInMinutes)
         
-        if includingVAT {
+        if UserSettings.shared.displayGrossPrices {
             return inclVAT(averagePrice)
         } else {
             return exclVAT(averagePrice)

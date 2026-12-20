@@ -185,7 +185,7 @@ struct DataEncoder {
 
     struct HomeConsumptionDTO: Codable {
         enum ConsumptionTypeDTO: Codable {
-            case total, home, homeDiscount, homeRefunded, charging, chargingDiscount, chargingRefunded, refundingOtherPlan
+            case total, home, charging, chargingDiscount, chargingRefunded, refundingOtherPlan
         }
         
         var id: UUID
@@ -498,8 +498,6 @@ struct DataEncoder {
             switch home.consumptionType {
             case .total: consumptionTypeDTO = .total
             case .home: consumptionTypeDTO = .home
-            case .homeDiscount: consumptionTypeDTO = .homeDiscount
-            case .homeRefunded: consumptionTypeDTO = .homeRefunded
             case .charging: consumptionTypeDTO = .charging
             case .chargingDiscount: consumptionTypeDTO = .chargingDiscount
             case .chargingRefunded: consumptionTypeDTO = .chargingRefunded
