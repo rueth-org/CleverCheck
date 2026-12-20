@@ -88,7 +88,7 @@ extension Location {
         let calendar = Calendar.current
 
         for (start, value) in consumptions.consumptionsKWh {
-            guard let end = periodEnd(for: consumptions.granularity, start: start, calendar: calendar) else { continue }
+            guard let end = start.addingPeriod(consumptions.granularity, calendar: calendar) else { continue }
             let clippedStart = max(start, max(homeConsumption.validFrom, timePeriod.start))
             let clippedEnd = min(end, min(homeConsumption.validUntil, timePeriod.end))
             guard clippedEnd > clippedStart else { continue }
@@ -97,23 +97,6 @@ extension Location {
             let clippedValue = value * clippedEnd.timeIntervalSince(clippedStart) / periodDuration
             let bucket = bucketStart(for: clippedStart, aggregation: aggregation, calendar: calendar)
             result[bucket, default: 0] += clippedValue
-        }
-    }
-
-    private func periodEnd(
-        for granularity: PowerConsumptionGranularity,
-        start: Date,
-        calendar: Calendar
-    ) -> Date? {
-        switch granularity {
-        case .monthly:
-            return calendar.date(byAdding: .month, value: 1, to: start)
-        case .quarterly:
-            return calendar.date(byAdding: .minute, value: 15, to: start)
-        case .hourly:
-            return calendar.date(byAdding: .hour, value: 1, to: start)
-        case .other:
-            return nil
         }
     }
 

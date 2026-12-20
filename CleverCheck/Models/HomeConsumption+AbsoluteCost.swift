@@ -192,22 +192,24 @@ private extension HomeConsumption.Aggregation {
     }
 }
 
-private extension Date {
+extension Date {
     func addingPeriod(_ granularity: PowerConsumptionGranularity, calendar: Calendar) -> Date? {
         switch granularity {
         case .monthly:
             return calendar.date(byAdding: .month, value: 1, to: self)
-        case .quarterly:
-            return calendar.date(byAdding: .minute, value: 15, to: self)
+        case .daily:
+            return calendar.date(byAdding: .day, value: 1, to: self)
         case .hourly:
             return calendar.date(byAdding: .hour, value: 1, to: self)
+        case .quarterHourly:
+            return calendar.date(byAdding: .minute, value: 15, to: self)
         case .other:
             return nil
         }
     }
 }
 
-private extension Date {
+extension Date {
     func addingPeriod(_ granularity: PowerPriceGranularity, calendar: Calendar) -> Date? {
         calendar.date(byAdding: .minute, value: granularity.resolutionMinutes, to: self)
     }

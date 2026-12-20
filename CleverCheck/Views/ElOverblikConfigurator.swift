@@ -13,10 +13,10 @@ struct ElOverblikConfigurator: View {
 
     let homeConsumption: HomeConsumption
     @Binding var accessToken: String?
-    let apiClient = ElOverblikAPIClient.shared
+    let apiClient = ElOverblik.shared
 
     @State private var selectedMeteringPointID: String? = nil
-    @State private var meteringPoints: [ElOverblikAPIClient.MeteringPointDTO] = []
+    @State private var meteringPoints: [ElOverblik.MeteringPointDTO] = []
 
     @State private var isLoadingMeteringPoints = false
     @State private var isSavingMeteringPoint = false

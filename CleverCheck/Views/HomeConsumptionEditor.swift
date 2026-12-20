@@ -404,7 +404,7 @@ struct HomeConsumptionEditor: View {
         }
 
         do {
-            accessToken = try await ElOverblikAPIClient.shared.accessToken(refreshToken: elOverblikAPIRefreshToken)
+            accessToken = try await ElOverblik.shared.accessToken(refreshToken: elOverblikAPIRefreshToken)
         } catch {
             activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
             showingAlert = true

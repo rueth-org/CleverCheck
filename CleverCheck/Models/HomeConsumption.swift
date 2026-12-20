@@ -404,8 +404,8 @@ final class HomeConsumption: Comparable {
     func data(in timeBox: TimeBox, modelContext: ModelContext) async -> [Date: PeriodDTO] {
         guard let granularity = await timeBox.selectedResolution.granularity else { return [:] }
         var result = [Date: PeriodDTO]()
-        if calculateData {
-            // TODO
+        if calculateData, let consumptions, let prices {
+            
         } else {
             // In the invoice, we only have total values across the entire period from validFrom to validUntil, so we need to split them into even chunks based on the granularity within the given timeBox
             

@@ -26,7 +26,7 @@ extension HomeConsumption {
             return
         }
         
-        let accessToken = try await ElOverblikAPIClient.shared.accessToken(refreshToken: refreshToken)
+        let accessToken = try await ElOverblik.shared.accessToken(refreshToken: refreshToken)
         guard let granularity = self.consumptions?.granularity else {
             return
         }
@@ -50,7 +50,7 @@ extension HomeConsumption {
         guard
             let consumptions,
             !consumptions.meteringPointID.isEmpty else {
-            throw ElOverblikAPIClient.APIError.missingMeteringPointID
+            throw ElOverblik.APIError.missingMeteringPointID
         }
         
         let rangeStart = validFrom
@@ -59,61 +59,17 @@ extension HomeConsumption {
         let rangeEnd = min(validUntil, Date())
         
         // Query the ElOverblik API for the time series data.
-        let result = try await ElOverblikAPIClient.shared.timeSeries(
-            accessToken: accessToken,
-            meteringPoint: consumptions.meteringPointID,
+        let result = try await ElOverblik.shared.fetchPowerConsumptions(
             from: rangeStart,
             to: rangeEnd,
-            granularity: granularity
+            meteringPoint: consumptions.meteringPointID,
+            requestedGranularity: granularity,
+            accessToken: accessToken
         )
         
-        // ElOverblik timestamps use ISO8601, e.g. 2026-12-04T15:58:29Z.
-        let iso8601Formatter = ISO8601DateFormatter()
-        iso8601Formatter.formatOptions = [.withInternetDateTime]
-        
-        // Iterate through timeSeries and periods and import
-        var importedKWh: [Date: Double] = [:]
-        for timeSerie in result.timeSeries {
-            // Get unit.
-            guard
-                let apiValueUnitString = timeSerie.measurementUnitName,
-                let apiValueUnit = UnitEnergy.fromKnownSymbol(apiValueUnitString) else {
-                continue
-            }
-
-            for period in timeSerie.periods {
-                // Get the start time and granularity of the period
-                guard
-                    let periodStart = period.timeInterval?.start,
-                    let periodStartDate = iso8601Formatter.date(from: periodStart),
-                    let granularity = PowerConsumptionGranularity(rawValue: period.resolution ?? "")
-                else {
-                    continue
-                }
-
-                // Iterate through the points in the period and import values. The first value (point.position = 1) corresponds to the consumption at periodStart, the second value (point.position = 2) corresponds to periodStart + 1 * granularity, and so on.
-                for point in period.points {
-                    guard
-                        let position = point.position,
-                        let positionDouble = Double(position),
-                        let quantity = point.outQuantity,
-                        let quantityDouble = Double(quantity)
-                    else {
-                        continue
-                    }
-                    let timestamp = periodStartDate.addingTimeInterval((positionDouble - 1) * granularity.seconds)
-                    
-                    // Convert to kWh using Measurement<UnitEnergy>
-                    let measurement = Measurement<UnitEnergy>(value: quantityDouble, unit: apiValueUnit)
-                    let kWhValue = measurement.converted(to: .kilowattHours).value
-                    importedKWh[timestamp] = kWhValue
-                }
-            }
-        }
-        
         // Normalize to non-negative values and deterministic key set.
-        let normalizedImported = importedKWh.reduce(into: [Date: Double]()) { partial, entry in
-            partial[entry.key] = max(entry.value, 0.0)
+        let normalizedImported = result.reduce(into: [Date: Double]()) { partial, entry in
+            partial[entry.timeUTC] = max(entry.consumption.converted(to: .kilowattHours).value, 0.0)
         }
 
         var existing = consumptions
