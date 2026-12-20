@@ -100,13 +100,6 @@ struct SettingsView: View {
                 
                 Section(header: Text("Home")) {
                     VStack {
-                        Toggle("Use calculated values", isOn: $userSettings.useCalculatedValues)
-                        Text("When using calculated values, the app will try to use consumption and cost from public sources, if configured in the home consumption and the individual price elements.")
-                            .font(.footnote)
-                            .padding(.vertical)
-                    }
-                    
-                    VStack {
                         Picker("Data source", selection: $userSettings.valueSource) {
                             ForEach(HomeConsumption.ValueSource.allCases, id: \.self) { source in
                                 Text(source.description).tag(source)
@@ -166,13 +159,6 @@ struct SettingsView: View {
                         } onEditingChanged: { editing in
                             isEditingSOC = editing
                         }
-                    }
-                    
-                    VStack {
-                        Toggle("Use related consumption", isOn: $userSettings.useRelatedConsumptions)
-                        Text("When using related consumption, instead of using the consumption manually entered by the user, the app will use the consumption data from related charging sessions. This only applies for charging cost plans of type 'refunded' and only if the charging session has a related home consumption assigned. This can lead to more accurate cost calculations, but also to missing cost calculations if no related home consumption is assigned.")
-                            .font(.footnote)
-                            .padding(.vertical)
                     }
                 }
                 

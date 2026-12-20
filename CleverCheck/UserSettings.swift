@@ -133,42 +133,6 @@ final class UserSettings: ObservableObject {
     @AppStorage("referenceSOC") var referenceSOC: Double = 0.8
     @AppStorage("disableCache") var disableCache: Bool = false
     
-    // TODO: Remove
-    @AppStorage("useRelatedConsumptions") private var useRelatedConsumptionsRaw: Bool = true {
-        didSet {
-            // If AppStorage (UserDefaults) changed externally, reflect the change to the published property
-            if useRelatedConsumptions != useRelatedConsumptionsRaw {
-                useRelatedConsumptions = useRelatedConsumptionsRaw
-            }
-        }
-    }
-    @Published var useRelatedConsumptions: Bool = true {
-        didSet {
-            // Sync to AppStorage backing value when changed from code
-            if useRelatedConsumptionsRaw != useRelatedConsumptions {
-                useRelatedConsumptionsRaw = useRelatedConsumptions
-            }
-        }
-    }
-
-    // TODO: Remove
-    @AppStorage("useCalculatedValues") private var useCalculatedValuesRaw: Bool = true {
-        didSet {
-            // If AppStorage (UserDefaults) changed externally, reflect the change to the published property
-            if useCalculatedValues != useCalculatedValuesRaw {
-                useCalculatedValues = useCalculatedValuesRaw
-            }
-        }
-    }
-    @Published var useCalculatedValues: Bool = true {
-        didSet {
-            // Sync to AppStorage backing value when changed from code
-            if useCalculatedValuesRaw != useCalculatedValues {
-                useCalculatedValuesRaw = useCalculatedValues
-            }
-        }
-    }
-    
     @AppStorage("valueSource") private var valueSourceRaw: String = "automatic" {
         didSet {
             // If AppStorage (UserDefaults) changed externally, reflect the change to the published property
@@ -306,9 +270,6 @@ final class UserSettings: ObservableObject {
     private init() {
         // Initialize published property from stored string
         preferredCurrencies = preferredCurrenciesRaw.split(separator: ",").map { String($0) }
-
-        // Initialize published property from AppStorage backing value
-        useRelatedConsumptions = useRelatedConsumptionsRaw
 
         // Initialize fuelConsumptionUnit from stored AppStorage string
         if let stored = FuelConsumptionUnit(symbol: fuelConsumptionUnitRaw) {
