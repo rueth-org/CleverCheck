@@ -109,7 +109,7 @@ extension HomeConsumption {
         
         var prices = self.prices ?? HomeConsumption.PowerPrices(
             currency: UserSettings.shared.currencyIdentifier,
-            includingVAT: serviceType.includingVAT,
+            pricesIncludeVAT: serviceType.includingVAT,
             granularity: serviceType.granularity,
             fixedPrices: [:],
             variablePrices: [:]

@@ -24,6 +24,8 @@ struct HomeViewChart: View {
     @Environment(\.modelContext) private var modelContext
     var location: Location
     var timeBox: TimeBox
+    @Binding var showingAlert: Bool
+    @Binding var activeAlert: SimpleAlert?
     
     @State private var showHomeData: Bool = true
     @State private var showChargingData: Bool = true
@@ -76,10 +78,15 @@ struct HomeViewChart: View {
         }
         .onAppear {
             Task {
-                data = await location.data(
-                    in: timeBox,
-                    modelContext: modelContext
-                )
+                do {
+                    data = try await location.data(
+                        in: timeBox,
+                        modelContext: modelContext
+                    )
+                } catch {
+                    activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
+                    showingAlert = true
+                }
             }
         }
     }

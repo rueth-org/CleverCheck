@@ -66,8 +66,8 @@ final class Location: Identifiable {
     }
     
     @MainActor
-    func data(in timeBox: TimeBox, modelContext: ModelContext) async -> [HomeConsumption.PeriodDTO] {
-        guard let granularity = timeBox.selectedResolution.granularity else { return [] }
+    func data(in timeBox: TimeBox, modelContext: ModelContext) async throws -> [HomeConsumption.PeriodDTO] {
+        guard let granularity = timeBox.selectedResolution.powerPriceGranularity else { return [] }
         typealias PeriodDTO = HomeConsumption.PeriodDTO
         
         // Build a cache key using essential inputs that influence the result
@@ -101,7 +101,7 @@ final class Location: Identifiable {
         let refundedChargingPerPeriod = await refundedChargingPerPeriod(in: timeBox, modelContext: modelContext)
         
         for homeConsumption in homeConsumptions {
-            let data = await homeConsumption.data(in: timeBox, modelContext: modelContext)
+            let data = try await homeConsumption.data(in: timeBox, modelContext: modelContext)
             for (date, periodData) in data {
                 // Get the refunded consumption for this period - we ignore the refunded cost, they should be zero
                 let refundedConsumption = refundedChargingPerPeriod[date]?.consumption
@@ -170,7 +170,7 @@ final class Location: Identifiable {
     
     @MainActor
     private func refundedChargingPerPeriod(in timeBox: TimeBox, modelContext: ModelContext) async -> [Date: (consumption: Measurement<UnitEnergy>, cost: Cost)] {
-        guard let granularity = timeBox.selectedResolution.granularity else { return [:] }
+        guard let granularity = timeBox.selectedResolution.powerPriceGranularity else { return [:] }
         
         // Load all charging cost plans
         let request = FetchDescriptor<ChargingCostPlan>(predicate: #Predicate<ChargingCostPlan> { _ in true })

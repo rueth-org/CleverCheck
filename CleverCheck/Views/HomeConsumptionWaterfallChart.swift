@@ -21,6 +21,8 @@ struct HomeConsumptionWaterfallChart: View {
     var location: Location
     var timeBox: TimeBox
     var chartType: ChartType
+    @Binding var showingAlert: Bool
+    @Binding var activeAlert: SimpleAlert?
     
     // Observe UserSettings so changes to published properties cause the view to refresh
     @ObservedObject private var settings = UserSettings.shared
@@ -173,10 +175,15 @@ struct HomeConsumptionWaterfallChart: View {
         }
         .onAppear {
             Task {
-                data = await location.data(
-                    in: timeBox,
-                    modelContext: modelContext
-                )
+                do {
+                    data = try await location.data(
+                        in: timeBox,
+                        modelContext: modelContext
+                    )
+                } catch {
+                    activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
+                    showingAlert = true
+                }
             }
         }
     }

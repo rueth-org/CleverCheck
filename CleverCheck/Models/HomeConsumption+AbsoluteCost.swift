@@ -53,9 +53,9 @@ extension HomeConsumption {
         var currentVariablePrices: [String: Double] = [:]
         let includingVAT = UserSettings.shared.displayGrossPrices
         let convertPrice: (Double) -> Double = { price in
-            if includingVAT && !prices.includingVAT {
+            if includingVAT && !prices.pricesIncludeVAT {
                 return price * UserSettings.shared.vatRate
-            } else if !includingVAT && prices.includingVAT {
+            } else if !includingVAT && prices.pricesIncludeVAT {
                 return price / UserSettings.shared.vatRate
             } else {
                 return price

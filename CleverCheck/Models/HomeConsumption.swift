@@ -158,7 +158,7 @@ final class HomeConsumption: Comparable {
     
     struct PowerPrices: Codable {
         let currency: String
-        let includingVAT: Bool
+        let pricesIncludeVAT: Bool
         let granularity: PowerPriceGranularity
         var fixedPrices: [Date: [String: Double]]
         var variablePrices: [Date: [String: Double]]
@@ -168,13 +168,13 @@ final class HomeConsumption: Comparable {
         ///   - date: The date for which to retrieve the prices.
         ///   - includingVAT: A boolean indicating whether to include VAT in the returned prices.
         /// - Returns: A tuple containing the fixed prices, variable prices, and their sum for the given date.
-        func getPrices(for date: Date, includingVAT: Bool) -> (fixed: [String: Double], variable: [String: Double], sum: Double) {
+        func getPrices(for date: Date) -> (fixed: [String: Double], variable: [String: Double], sum: Double) {
             var fixed = [String: Double]()
             let sortedFixedPrices = fixedPrices.sorted { $0.key < $1.key }
             for (priceDate, prices) in sortedFixedPrices {
                 if date >= priceDate {
                     // Convert prices if includingVAT is different from the stored prices
-                    fixed = prices.mapValues { priceConsideringVAT(for: $0, includingVAT: includingVAT) }
+                    fixed = prices.mapValues { priceConsideringVAT(for: $0) }
                 } else {
                     break
                 }
@@ -185,7 +185,7 @@ final class HomeConsumption: Comparable {
             for (priceDate, prices) in sortedVariablePrices {
                 if date >= priceDate {
                     // Convert prices if includingVAT is different from the stored prices
-                    variable = prices.mapValues { priceConsideringVAT(for: $0, includingVAT: includingVAT) }
+                    variable = prices.mapValues { priceConsideringVAT(for: $0) }
                 } else {
                     break
                 }
@@ -201,7 +201,15 @@ final class HomeConsumption: Comparable {
         func getAllPrices(includingVAT: Bool) -> [Date: (fixed: [String: Double], variable: [String: Double], sum: Double)] {
             let sortedDates = Set(fixedPrices.keys).union(variablePrices.keys).sorted()
             return sortedDates.reduce(into: [:]) { result, date in
-                result[date] = getPrices(for: date, includingVAT: includingVAT)
+                result[date] = getPrices(for: date)
+            }
+        }
+        
+        func getPrices(from: Date, to: Date) -> [Date: (fixed: [String: Double], variable: [String: Double], sum: Double)] {
+            let sortedDates = Set(fixedPrices.keys).union(variablePrices.keys).sorted()
+            let filteredDates = sortedDates.filter { $0 >= from && $0 <= to }
+            return filteredDates.reduce(into: [:]) { result, date in
+                result[date] = getPrices(for: date)
             }
         }
 
@@ -225,10 +233,11 @@ final class HomeConsumption: Comparable {
             }
         }
 
-        private func priceConsideringVAT(for price: Double, includingVAT: Bool) -> Double {
-            if includingVAT && !self.includingVAT {
+        private func priceConsideringVAT(for price: Double) -> Double {
+            let includingVAT =  UserSettings.shared.displayGrossPrices
+            if includingVAT && !self.pricesIncludeVAT {
                 return price * UserSettings.shared.vatRate
-            } else if !includingVAT && self.includingVAT {
+            } else if !includingVAT && self.pricesIncludeVAT {
                 return price / UserSettings.shared.vatRate
             } else {
                 return price
@@ -263,11 +272,16 @@ final class HomeConsumption: Comparable {
         }
         
         func consumption(from startDate: Date, to endDate: Date) -> Measurement<UnitEnergy> {
-            let sortedDates = consumptionsKWh.keys.sorted()
+            // Sum up all consumptions between startDate and endDate. If a consumption period is longer than the requested period, we will only take the portion that falls within the requested period.
+            let calendar = Calendar.current
             var totalConsumption: Double = 0.0
-            for consumptionDate in sortedDates {
-                if consumptionDate >= startDate && consumptionDate <= endDate {
-                    totalConsumption += consumptionsKWh[consumptionDate] ?? 0.0
+            for (consumptionStart, consumptionValue) in consumptionsKWh {
+                guard let consumptionEnd = consumptionStart.addingPeriod(granularity, calendar: calendar) else { continue }
+                let clippedStart = max(consumptionStart, startDate)
+                let clippedEnd = min(consumptionEnd, endDate)
+                if clippedStart < clippedEnd {
+                    let portion = (clippedEnd.timeIntervalSince(clippedStart) / consumptionEnd.timeIntervalSince(consumptionStart)) * consumptionValue
+                    totalConsumption += portion
                 }
             }
             return .init(value: totalConsumption, unit: .kilowattHours)
@@ -401,17 +415,29 @@ final class HomeConsumption: Comparable {
     // MARK: - Overall Data Calculations
     //
     
-    func data(in timeBox: TimeBox, modelContext: ModelContext) async -> [Date: PeriodDTO] {
-        guard let granularity = await timeBox.selectedResolution.granularity else { return [:] }
+    func data(in timeBox: TimeBox, modelContext: ModelContext) async throws -> [Date: PeriodDTO] {
+        guard let granularity = await timeBox.selectedResolution.powerPriceGranularity else { return [:] }
+        let timeBoxStart = await max(timeBox.timePeriod?.start ?? validFrom, validFrom)
+        let timeBoxEnd = await min(timeBox.timePeriod?.end ?? validUntil, validUntil)
+        
         var result = [Date: PeriodDTO]()
-        if calculateData, let consumptions, let prices {
+        if
+            calculateData,
+            consumptions != nil,
+            associatedLocation != nil,
+            let powerConsumptionGranularity = await timeBox.selectedResolution.powerConsumptionGranularity
+        {
+            // Make sure to have the latest prices and consumptions
+            try await refreshPrices()
+            try await refreshConsumptions()
+            
+            // Calculate the consumptions per bucket
+            
             
         } else {
             // In the invoice, we only have total values across the entire period from validFrom to validUntil, so we need to split them into even chunks based on the granularity within the given timeBox
             
             // Calculate the time portion of the time box in home consumption
-            let timeBoxStart = await max(timeBox.timePeriod?.start ?? validFrom, validFrom)
-            let timeBoxEnd = await min(timeBox.timePeriod?.end ?? validUntil, validUntil)
             let timePortion = timeBoxEnd.timeIntervalSince(timeBoxStart) / validUntil.timeIntervalSince(validFrom)
             
             // Calculate the total consumption within the time portion
