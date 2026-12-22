@@ -318,7 +318,6 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
         iso8601Formatter.formatOptions = [.withInternetDateTime]
         var result: [PowerConsumption] = []
         for timeSeries in marketDocument.timeSeries {
-            guard let measurementUnitName = timeSeries.measurementUnitName else { continue }
             // Get unit.
             guard
                 let apiValueUnitString = timeSeries.measurementUnitName,

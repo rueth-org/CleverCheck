@@ -95,7 +95,12 @@ final class HomeConsumption: Comparable {
             cost.reduce(.zero) { $0 + $1.value }
         }
         
-        func split(for consumption: Measurement<UnitEnergy>) -> (split: PeriodDTO, remaining: PeriodDTO)? {
+        func split(
+            for consumption: Measurement<UnitEnergy>,
+            splitType: ConsumptionType,
+            remainingType: ConsumptionType,
+            fixedCostInRemaining: Bool
+        ) -> (split: PeriodDTO, remaining: PeriodDTO)? {
             let totalConsumption = self.consumption
             guard totalConsumption.value > 0, consumption <= totalConsumption else { return nil }
             
@@ -105,8 +110,12 @@ final class HomeConsumption: Comparable {
             for costDTO in cost {
                 switch costDTO.type {
                 case .daily, .once:
-                    // Daily and one-time cost would have to be paid in anyhow, therefore they are fully born by the remaining consumption
-                    remainingCostDTOs.append(costDTO)
+                    // Daily and one-time cost need to either be paid by split or remaining part
+                    if fixedCostInRemaining {
+                        remainingCostDTOs.append(costDTO)
+                    } else {
+                        splitCostDTOs.append(costDTO)
+                    }
                 case .byConsumption(_):
                     splitCostDTOs.append(CostDTO(
                         label: costDTO.label,
@@ -129,13 +138,13 @@ final class HomeConsumption: Comparable {
                 granularity: self.granularity,
                 consumptionKWh: consumption.value,
                 cost: splitCostDTOs,
-                consumptionType: consumptionType
+                consumptionType: splitType
             ), remaining: PeriodDTO(
                 date: self.date,
                 granularity: self.granularity,
                 consumptionKWh: totalConsumption.value - consumption.value,
                 cost: remainingCostDTOs,
-                consumptionType: consumptionType
+                consumptionType: remainingType
             ))
         }
         
@@ -158,8 +167,23 @@ final class HomeConsumption: Comparable {
             )
         }
         
+        func changeTo(type: ConsumptionType) -> PeriodDTO {
+            return PeriodDTO(
+                date: self.date,
+                granularity: self.granularity,
+                consumptionKWh: self.consumptionKWh,
+                cost: self.cost,
+                consumptionType: type
+            )
+        }
+        
         static func < (lhs: PeriodDTO, rhs: PeriodDTO) -> Bool {
-            lhs.date < rhs.date
+            // Sort first by date and then by consumptionType
+            if lhs.date == rhs.date {
+                return lhs.consumptionType.rawValue < rhs.consumptionType.rawValue
+            } else {
+                return lhs.date < rhs.date
+            }
         }
         
         static func == (lhs: PeriodDTO, rhs: PeriodDTO) -> Bool {

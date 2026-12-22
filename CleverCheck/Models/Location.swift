@@ -80,92 +80,43 @@ final class Location: Identifiable {
             return cached
         }
 
-        // Get related home consumptions and create result variable
         let homeConsumptions = homeConsumptions(in: timeBox)
-        var result = [PeriodDTO]()
-        
-        // Fast-path when no consumptions
-        if homeConsumptions.isEmpty {
-            Location.storeCachedData(result, forKey: key)
+        guard !homeConsumptions.isEmpty else {
+            Location.storeCachedData([], forKey: key)
             return []
         }
-        
-        // Precompute per-consumption period dictionaries to avoid repeated work inside the month loop
-        var homePerPeriod: [Date: PeriodDTO] = [:]
-        var chargingPerPeriod: [Date: PeriodDTO] = [:]
-        var chargingRefundedPerPeriod: [Date: PeriodDTO] = [:]
-        var chargingDiscountPerPeriod: [Date: PeriodDTO] = [:]
-        var refundingOtherPlanPerPeriod: [Date: PeriodDTO] = [:]
+
+        var dataPerPeriod: [PeriodDTO] = []
         
         // Get the refunded sessions related to this location in the given time period
         let refundedChargingPerPeriod = await refundedChargingPerPeriod(in: timeBox, modelContext: modelContext)
-        
+
         for homeConsumption in homeConsumptions {
             let data = try await homeConsumption.data(in: timeBox, modelContext: modelContext)
             for (date, periodData) in data {
-                // Get the refunded consumption for this period - we ignore the refunded cost, they should be zero
-                let refundedConsumption = refundedChargingPerPeriod[date]?.consumption
-                switch periodData.consumptionType {
-                case .total:
-                    if let refundedConsumption, let split = periodData.split(for: refundedConsumption) {
-                        if let existing = homePerPeriod[date] {
-                            homePerPeriod[date] = existing.add(periodDTO: split.remaining)
-                        } else {
-                            homePerPeriod[date] = split.remaining
-                        }
-                        if let existing = chargingRefundedPerPeriod[date] {
-                            chargingRefundedPerPeriod[date] = existing.add(periodDTO: split.split)
-                        } else {
-                            chargingRefundedPerPeriod[date] = split.split
-                        }
-                    } else {
-                        if let existing = homePerPeriod[date] {
-                            homePerPeriod[date] = existing.add(periodDTO: periodData)
-                        } else {
-                            homePerPeriod[date] = periodData
-                        }
-                    }
-                case .home:
-                    if let existing = homePerPeriod[date] {
-                        homePerPeriod[date] = existing.add(periodDTO: periodData)
-                    } else {
-                        homePerPeriod[date] = periodData
-                    }
-                case .charging:
-                    if let existing = chargingPerPeriod[date] {
-                        chargingPerPeriod[date] = existing.add(periodDTO: periodData)
-                    } else {
-                        chargingPerPeriod[date] = periodData
-                    }
-                case .chargingDiscount:
-                    if let existing = chargingDiscountPerPeriod[date] {
-                        chargingDiscountPerPeriod[date] = existing.add(periodDTO: periodData)
-                    } else {
-                        chargingDiscountPerPeriod[date] = periodData
-                    }
-                case .chargingRefunded:
-                    if let existing = chargingRefundedPerPeriod[date] {
-                        chargingRefundedPerPeriod[date] = existing.add(periodDTO: periodData)
-                    } else {
-                        chargingRefundedPerPeriod[date] = periodData
-                    }
-                case .refundingOtherPlan:
-                    if let existing = refundingOtherPlanPerPeriod[date] {
-                        refundingOtherPlanPerPeriod[date] = existing.add(periodDTO: periodData)
-                    } else {
-                        refundingOtherPlanPerPeriod[date] = periodData
-                    }
+                if
+                    periodData.consumptionType == .total,
+                    let refundedConsumption = refundedChargingPerPeriod[date]?.consumption,
+                    let split = periodData.split(
+                        for: refundedConsumption,
+                        splitType: .chargingRefunded,
+                        remainingType: .home,
+                        fixedCostInRemaining: true
+                    )
+                {
+                    dataPerPeriod.append(split.remaining)
+                    dataPerPeriod.append(split.split)
+                    continue
                 }
+
+                let type: HomeConsumption.ConsumptionType = periodData.consumptionType == .total
+                    ? .home
+                    : periodData.consumptionType
+                dataPerPeriod.append(periodData.changeTo(type: type))
             }
         }
-        
-        // Add the values of the period dictionaries to the result
-        result.append(contentsOf: homePerPeriod.values)
-        result.append(contentsOf: chargingPerPeriod.values)
-        result.append(contentsOf: chargingRefundedPerPeriod.values)
-        result.append(contentsOf: chargingDiscountPerPeriod.values)
-        result.append(contentsOf: refundingOtherPlanPerPeriod.values)
-        return result
+
+        return dataPerPeriod
     }
     
     @MainActor
