@@ -7,17 +7,15 @@
 
 import Foundation
 
-extension PowerConsumptionGranularity {
+extension PowerDataGranularity {
     init?(elOverblikSymbol: String) {
         switch elOverblikSymbol.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "p1m":
-            self = .monthly
+            self = .month
         case "pt15m":
-            self = .quarterHourly
+            self = .quarterHour
         case "pt1h":
-            self = .hourly
-        case "andet":
-            self = .other
+            self = .hour
         default:
             return nil
         }
@@ -25,21 +23,19 @@ extension PowerConsumptionGranularity {
     
     var elOverblikSymbol: String {
         switch self {
-        case .quarterHourly: return "PT15M"
-        case .hourly: return "PT1H"
-        case .daily: return "ANDET" // Not defined in API, so we return "ANDET"
-        case .monthly: return "P1M"
-        case .other: return "ANDET"
+        case .quarterHour: return "PT15M"
+        case .hour: return "PT1H"
+        case .day: return "ANDET" // Not defined in API, so we return "ANDET"
+        case .month: return "P1M"
         }
     }
     
     var elOverblikAggregation: String {
         switch self {
-        case .quarterHourly: return "Quarter"
-        case .hourly: return "Hour"
-        case .daily: return "Actual" // Not defined in API, so we use the actually available aggregation
-        case .monthly: return "Month"
-        case .other: return "Actual"
+        case .quarterHour: return "Quarter"
+        case .hour: return "Hour"
+        case .day: return "Actual" // Not defined in API, so we use the actually available aggregation
+        case .month: return "Month"
         }
     }
 }
@@ -286,7 +282,7 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
         from: Date,
         to: Date?,
         meteringPoint: String,
-        requestedGranularity: PowerConsumptionGranularity,
+        requestedGranularity: PowerDataGranularity,
         accessToken: String?
     ) async throws -> [PowerConsumption] {
         guard let to else { throw APIError.endDateMissing }
@@ -334,7 +330,7 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
                 guard
                     let periodStart = period.timeInterval?.start,
                     let periodStartDate = iso8601Formatter.date(from: periodStart),
-                    let returnedGranularity = PowerConsumptionGranularity(elOverblikSymbol: period.resolution ?? "")
+                    let returnedGranularity = PowerDataGranularity(elOverblikSymbol: period.resolution ?? "")
                 else {
                     continue
                 }
@@ -349,7 +345,7 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
                     else {
                         continue
                     }
-                    let timestamp = periodStartDate.addingTimeInterval((positionDouble - 1) * returnedGranularity.seconds)
+                    let timestamp = periodStartDate.addingTimeInterval((positionDouble - 1) * Double(returnedGranularity.resolutionMinutes) * 60)
                     
                     // The ElOverblik data are in local time (Copenhagen), so we need to convert to UTC for storage.
                     let timeZone = TimeZone(identifier: "Europe/Copenhagen")!

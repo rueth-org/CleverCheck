@@ -155,7 +155,7 @@ final class ChargingSession: Comparable {
     ///   - period: The granularity of the time buckets for aggregation (e.g., minute, quarter, hour, day, month). If nil, the method returns the total energy and cost for the entire charging session, with the month start of the end time as the key.
     ///   - modelContext: The model context used for any necessary calculations or data fetching.
     /// - Returns: A dictionary mapping each bucket's start time to the corresponding energy consumed and cost incurred during that bucket, or the total energy and cost for the entire charging session, if start time cannot be determined or period is nil.
-    func aggregatedData(period: PowerPriceGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] {
+    func aggregatedData(period: PowerDataGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] {
         var aggregatedData: [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] = [:]
         
         // Resolve the cost used for all buckets once. We only care about direct cost and disregard estimated cost.
@@ -183,9 +183,7 @@ final class ChargingSession: Comparable {
             // The aggregation start time could be any value, but we need to align it to the start of the period for the given granularity
             let alignedAggregationStartTime: Date
             switch period {
-            case .minute:
-                alignedAggregationStartTime = aggregationStartTime
-            case .quarter:
+            case .quarterHour:
                 let minute = calendar.component(.minute, from: aggregationStartTime)
                 let alignedMinute: Int
                 switch minute {
@@ -210,9 +208,7 @@ final class ChargingSession: Comparable {
                 // Determine the end time for the current bucket based on the granularity
                 let bucketEndTime: Date
                 switch period {
-                case .minute:
-                    bucketEndTime = calendar.date(byAdding: .minute, value: 1, to: currentTime) ?? endTime
-                case .quarter:
+                case .quarterHour:
                     bucketEndTime = calendar.date(byAdding: .minute, value: 15, to: currentTime) ?? endTime
                 case .hour:
                     bucketEndTime = calendar.date(byAdding: .hour, value: 1, to: currentTime) ?? endTime

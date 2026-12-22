@@ -28,7 +28,7 @@ final class Energinet: PowerPriceAPIProtocol {
     }
     
     static let currentDataModelVersion: String = "1"
-    static let granularity: PowerPriceGranularity = .quarter
+    static let granularity: PowerDataGranularity = .quarterHour
     static let includingVAT: Bool = false
     
     var name: String { "Energinet" }

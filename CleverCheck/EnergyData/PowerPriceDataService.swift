@@ -527,7 +527,7 @@ extension PowerPrice {
         self.serviceName = dbEntry.serviceName
         self.region = dbEntry.region
         self.timeUTC = date
-        self.granularity = PowerPriceGranularity(resolutionMinutes: dbEntry.resolutionMinutes) ?? .hour
+        self.granularity = PowerDataGranularity(resolutionMinutes: dbEntry.resolutionMinutes) ?? .hour
         self.pricePerKWh = Cost(amount: dbEntry.priceKwh, currency: dbEntry.currency)
         self.timeZone = .current
     }

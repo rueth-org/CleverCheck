@@ -34,28 +34,28 @@ final class HomeConsumption: Comparable {
         }
     }
     
-    struct PeriodDTO: Identifiable, Comparable, GraphItem {
-        struct CostDTO: Hashable {
-            var label: String
-            var valueRaw: Double
-            var currency: String
-            var type: PriceElement.PriceElementType
-            var excludeFromSimulation: Bool
-            
-            var value: Cost {
-                get {
-                    return Cost(amount: abs(valueRaw), currency: currency)
-                }
-                set {
-                    valueRaw = newValue.amount
-                    currency = newValue.currency
-                }
+    struct CostDTO: Hashable, Codable {
+        var label: String
+        var valueRaw: Double
+        var currency: String
+        var type: PriceElement.PriceElementType
+        var excludeFromSimulation: Bool
+        
+        var value: Cost {
+            get {
+                return Cost(amount: abs(valueRaw), currency: currency)
+            }
+            set {
+                valueRaw = newValue.amount
+                currency = newValue.currency
             }
         }
-        
+    }
+    
+    struct PeriodDTO: Identifiable, Comparable, GraphItem {
         let id = UUID()
         let date: Date
-        let granularity: PowerPriceGranularity
+        let granularity: PowerDataGranularity
         let consumptionKWh: Double
         let cost: [CostDTO]
         let consumptionType: ConsumptionType
@@ -159,62 +159,40 @@ final class HomeConsumption: Comparable {
     struct PowerPrices: Codable {
         let currency: String
         let pricesIncludeVAT: Bool
-        let granularity: PowerPriceGranularity
-        var fixedPrices: [Date: [String: Double]]
-        var variablePrices: [Date: [String: Double]]
+        let granularity: PowerDataGranularity
+        var prices: [Date: [CostDTO]]
         
-        /// Returns the fixed and variable prices for a given date, considering whether to include VAT or not. If no prices are found for the given date, it returns empty dictionaries and a sum of 0.0.
-        /// - Parameters:
-        ///   - date: The date for which to retrieve the prices.
-        ///   - includingVAT: A boolean indicating whether to include VAT in the returned prices.
-        /// - Returns: A tuple containing the fixed prices, variable prices, and their sum for the given date.
-        func getPrices(for date: Date) -> (fixed: [String: Double], variable: [String: Double], sum: Double) {
-            var fixed = [String: Double]()
-            let sortedFixedPrices = fixedPrices.sorted { $0.key < $1.key }
-            for (priceDate, prices) in sortedFixedPrices {
+        func getPrices(for date: Date) -> [CostDTO] {
+            var result = [CostDTO]()
+            let sortedPrices = prices.sorted { $0.key < $1.key }
+            for (priceDate, prices) in sortedPrices {
                 if date >= priceDate {
                     // Convert prices if includingVAT is different from the stored prices
-                    fixed = prices.mapValues { priceConsideringVAT(for: $0) }
+                    prices.forEach { price in
+                        result.append(priceConsideringVAT(for: price))
+                    }
                 } else {
                     break
                 }
             }
             
-            var variable = [String: Double]()
-            let sortedVariablePrices = variablePrices.sorted { $0.key < $1.key }
-            for (priceDate, prices) in sortedVariablePrices {
-                if date >= priceDate {
-                    // Convert prices if includingVAT is different from the stored prices
-                    variable = prices.mapValues { priceConsideringVAT(for: $0) }
-                } else {
-                    break
-                }
-            }
-            
-            let sum = fixed.values.reduce(0.0, +) + variable.values.reduce(0.0, +)
-            return (fixed: fixed, variable: variable, sum: sum)
+            return result
         }
         
-        /// Returns all fixed and variable prices for all dates, considering whether to include VAT or not. If no prices are found for a given date, it returns empty dictionaries and a sum of 0.0.
-        /// - Parameter includingVAT: A boolean indicating whether to include VAT in the returned prices.
-        /// - Returns: A dictionary mapping dates to tuples containing the fixed prices, variable prices, and their sum.
-        func getAllPrices(includingVAT: Bool) -> [Date: (fixed: [String: Double], variable: [String: Double], sum: Double)] {
-            let sortedDates = Set(fixedPrices.keys).union(variablePrices.keys).sorted()
-            return sortedDates.reduce(into: [:]) { result, date in
-                result[date] = getPrices(for: date)
-            }
-        }
-        
-        func getPrices(from: Date, to: Date) -> [Date: (fixed: [String: Double], variable: [String: Double], sum: Double)] {
-            let sortedDates = Set(fixedPrices.keys).union(variablePrices.keys).sorted()
+        func getPrices(from: Date, to: Date) -> [Date: [CostDTO]] {
+            let sortedDates = Set(prices.keys).sorted()
             let filteredDates = sortedDates.filter { $0 >= from && $0 <= to }
-            return filteredDates.reduce(into: [:]) { result, date in
-                result[date] = getPrices(for: date)
+            var result = [Date: [CostDTO]]()
+            for date in filteredDates {
+                if let pricesForDate = prices[date] {
+                    result[date] = pricesForDate.map { priceConsideringVAT(for: $0) }
+                }
             }
+            return result
         }
 
         mutating func updatePrices(
-            _ priceBlocks: [Date: (fixed: [String: Cost], variable: [String: Cost])],
+            _ priceBlocks: [Date: [CostDTO]],
             resolutionMinutes: Int,
             homeConsumptionValidFrom: Date,
             homeConsumptionValidTo: Date,
@@ -224,21 +202,31 @@ final class HomeConsumption: Comparable {
             let rangeStart = from ?? homeConsumptionValidFrom
             let rangeEnd = to ?? homeConsumptionValidTo
 
-            fixedPrices = fixedPrices.filter { $0.key < rangeStart || $0.key > rangeEnd }
-            variablePrices = variablePrices.filter { $0.key < rangeStart || $0.key > rangeEnd }
-
-            for (timestamp, prices) in priceBlocks {
-                fixedPrices[timestamp] = prices.fixed.mapValues { convertedAmount(of: $0) }
-                variablePrices[timestamp] = prices.variable.mapValues { convertedAmount(of: $0) }
+            prices = prices.filter { $0.key < rangeStart || $0.key > rangeEnd }
+            
+            for (timestamp, priceBlock) in priceBlocks {
+                prices[timestamp] = priceBlock.map { priceConsideringVAT(for: $0) }
             }
         }
 
-        private func priceConsideringVAT(for price: Double) -> Double {
+        private func priceConsideringVAT(for price: CostDTO) -> CostDTO {
             let includingVAT =  UserSettings.shared.displayGrossPrices
             if includingVAT && !self.pricesIncludeVAT {
-                return price * UserSettings.shared.vatRate
+                return CostDTO(
+                    label: price.label,
+                    valueRaw: price.valueRaw * UserSettings.shared.vatRate,
+                    currency: price.currency,
+                    type: price.type,
+                    excludeFromSimulation: price.excludeFromSimulation
+                )
             } else if !includingVAT && self.pricesIncludeVAT {
-                return price / UserSettings.shared.vatRate
+                return CostDTO(
+                    label: price.label,
+                    valueRaw: price.valueRaw / UserSettings.shared.vatRate,
+                    currency: price.currency,
+                    type: price.type,
+                    excludeFromSimulation: price.excludeFromSimulation
+                )
             } else {
                 return price
             }
@@ -251,7 +239,7 @@ final class HomeConsumption: Comparable {
     
     struct PowerConsumptions: Codable {
         var meteringPointID: String
-        var granularity: PowerConsumptionGranularity
+        var granularity: PowerDataGranularity
         var consumptionsKWh: [Date: Double]
         
         var consumptions: [Date: Measurement<UnitEnergy>] {
@@ -424,16 +412,49 @@ final class HomeConsumption: Comparable {
         if
             calculateData,
             consumptions != nil,
-            associatedLocation != nil,
-            let powerConsumptionGranularity = await timeBox.selectedResolution.powerConsumptionGranularity
+            associatedLocation != nil
         {
             // Make sure to have the latest prices and consumptions
             try await refreshPrices()
             try await refreshConsumptions()
             
-            // Calculate the consumptions per bucket
+            guard let consumptions, let prices else { return [:] }
             
-            
+            // Iterate through the time box in chunks based on the granularity, and calculate the consumption and cost for each chunk
+            var currentDate = timeBoxStart
+            while currentDate < timeBoxEnd {
+                guard let nextDate = currentDate.addingPeriod(granularity, calendar: Calendar.current) else { break }
+                let bucketEndDate = min(nextDate, timeBoxEnd)
+                let consumption = consumptions.consumption(from: currentDate, to: bucketEndDate)
+                let costElements = prices.getPrices(for: currentDate)
+                
+                // We take over the fixed cost 1:1 and add the variable with the consumption
+                var cost = [CostDTO]()
+                for costElement in costElements {
+                    switch costElement.type {
+                    case .daily, .once:
+                        cost.append(costElement)
+                    case .byConsumption(_):
+                        cost.append(CostDTO(
+                            label: costElement.label,
+                            valueRaw: costElement.valueRaw * consumption.value,
+                            currency: costElement.currency,
+                            type: costElement.type,
+                            excludeFromSimulation: costElement.excludeFromSimulation
+                        ))
+                    }
+                }
+                
+                let periodDTO = PeriodDTO(
+                    date: currentDate,
+                    granularity: granularity,
+                    consumptionKWh: consumption.converted(to: .kilowattHours).value,
+                    cost: cost,
+                    consumptionType: consumptionType
+                )
+                result[currentDate] = periodDTO
+                currentDate = nextDate
+            }
         } else {
             // In the invoice, we only have total values across the entire period from validFrom to validUntil, so we need to split them into even chunks based on the granularity within the given timeBox
             
@@ -450,7 +471,7 @@ final class HomeConsumption: Comparable {
             let consumptionPerBucketKWh = totalConsumptionKWh / bucketShare
             
             // Calculate the total cost per bucket
-            var costPerBucket = [PeriodDTO.CostDTO]()
+            var costPerBucket = [CostDTO]()
             if let priceElements {
                 for priceElement in priceElements {
                     let cost = priceElement.getConvertedCost()
@@ -463,7 +484,7 @@ final class HomeConsumption: Comparable {
                     case .byConsumption(_):
                         totalCostInTimePortion = cost.value.amount * totalConsumptionKWh
                     }
-                    costPerBucket.append(PeriodDTO.CostDTO(
+                    costPerBucket.append(CostDTO(
                         label: priceElement.label,
                         valueRaw: totalCostInTimePortion / bucketShare,
                         currency: cost.value.currency,
@@ -496,7 +517,7 @@ final class HomeConsumption: Comparable {
     // MARK: - Aggregated Data from Related Charging Sessions
     //
     
-    func dataFromRelatedChargingSessions(granularity: PowerPriceGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
+    func dataFromRelatedChargingSessions(granularity: PowerDataGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
         if let chargingSessions, !chargingSessions.isEmpty {
             return await getSessionData(chargingSessions, granularity, modelContext)
         } else {
@@ -504,7 +525,7 @@ final class HomeConsumption: Comparable {
         }
     }
     
-    func dataFromRelatedRefundedChargingSessions(granularity: PowerPriceGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
+    func dataFromRelatedRefundedChargingSessions(granularity: PowerDataGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
         if let refundedChargingSessions, !refundedChargingSessions.isEmpty {
             return await getSessionData(refundedChargingSessions, granularity, modelContext)
         } else {
@@ -512,7 +533,7 @@ final class HomeConsumption: Comparable {
         }
     }
     
-    private func getSessionData(_ chargingSessions: [ChargingSession], _ granularity: PowerPriceGranularity?, _ modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
+    private func getSessionData(_ chargingSessions: [ChargingSession], _ granularity: PowerDataGranularity?, _ modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
         // Aggregate the data from related charging sessions based on the specified granularity
         var aggregatedData: [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]
         aggregatedData = [:]

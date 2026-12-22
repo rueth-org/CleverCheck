@@ -152,7 +152,7 @@ struct ElOverblikConfigurator: View {
             errorMessage = NSLocalizedString("Could not determine granularity for the selected metering point.", comment: "")
             return
         }
-        guard let granularity = PowerConsumptionGranularity(rawValue: meteringPointGranularity) else {
+        guard let granularity = PowerDataGranularity(elOverblikSymbol: meteringPointGranularity) else {
             errorMessage = NSLocalizedString("Invalid granularity for the selected metering point: \(meteringPointGranularity)", comment: "")
             return
         }

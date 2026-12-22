@@ -14,7 +14,7 @@ extension HomeConsumption {
     ///   - endTime: The end date of the time range for which to calculate the cost per kWh.
     ///   - resolutionMinutes: The resolution in minutes for which to calculate the cost per kWh.
     /// - Returns: A dictionary mapping each date to a tuple containing the fixed and variable costs.
-    func costPerKWh(startTime: Date, endTime: Date, resolutionMinutes: Int) async throws -> [Date: (fixed: [String: Cost], variable: [String: Cost])] {
+    func costPerKWh(startTime: Date, endTime: Date, resolutionMinutes: Int) async throws -> [Date: [CostDTO]] {
         guard let prices else {
             return [:]
         }
@@ -31,8 +31,8 @@ extension HomeConsumption {
         guard let priceElements = self.priceElements else {
             return [:]
         }
+        
         let includedPriceElements = priceElements.filter { $0.excludeFromSimulation == false }
-
         let priceElementsOnce = includedPriceElements.filter {
             if case .once = $0.type { return true } else { return false }
         }
@@ -48,34 +48,44 @@ extension HomeConsumption {
 
         let intervalSeconds = 60 * Double(resolutionMinutes)
         var currentTime = startTime
-        var result = [Date: (fixed: [String: Cost], variable: [String: Cost])]()
+        var result = [Date: [CostDTO]]()
 
         while currentTime < endTime {
-            var fixedEntries = [String: Cost]()
+            var entries = [CostDTO]()
 
             let proportion = intervalSeconds / totalDuration
             for priceElement in priceElementsOnce {
-                fixedEntries[priceElement.label] = Cost(
-                    amount: priceElement.getConvertedCost().value.amount * proportion,
-                    currency: prices.currency
-                )
+                entries.append(CostDTO(
+                    label: priceElement.label,
+                    valueRaw: priceElement.getConvertedCost().value.amount * proportion,
+                    currency: prices.currency,
+                    type: priceElement.type,
+                    excludeFromSimulation: priceElement.excludeFromSimulation
+                ))
             }
 
             let dailyProportion = intervalSeconds / 86_400
             for priceElement in priceElementsDaily {
-                fixedEntries[priceElement.label] = Cost(
-                    amount: priceElement.getConvertedCost().value.amount * dailyProportion,
-                    currency: prices.currency
-                )
+                entries.append(CostDTO(
+                    label: priceElement.label,
+                    valueRaw: priceElement.getConvertedCost().value.amount * dailyProportion,
+                    currency: prices.currency,
+                    type: priceElement.type,
+                    excludeFromSimulation: priceElement.excludeFromSimulation
+                ))
             }
-
-            var variableEntries = [String: Cost]()
 
             if let price = energyPrices.first(where: {
                 $0.timeUTC <= currentTime &&
                 currentTime < $0.timeUTC.addingTimeInterval(Double($0.granularity.resolutionMinutes) * 60)
             }) {
-                variableEntries[NSLocalizedString("Power Price", comment: "")] = price.pricePerKWh.converted(to: prices.currency) ?? price.pricePerKWh
+                entries.append(CostDTO(
+                    label: NSLocalizedString("Power Price", comment: ""),
+                    valueRaw: price.pricePerKWh.converted(to: prices.currency)?.amount ?? price.pricePerKWh.amount,
+                    currency: prices.currency,
+                    type: .byConsumption(energyUnitSymbol: "kWh"),
+                    excludeFromSimulation: false
+                ))
             } else {
                 // If there is no energy price for this time, we skip it
                 currentTime = currentTime.addingTimeInterval(intervalSeconds)
@@ -88,10 +98,16 @@ extension HomeConsumption {
                     startTime: currentTime,
                     endTime: tempEndTime
                 ).value
-                variableEntries[priceElement.label] = seasonalCost.converted(to: prices.currency) ?? seasonalCost
+                entries.append(CostDTO(
+                    label: priceElement.label,
+                    valueRaw: seasonalCost.converted(to: prices.currency)?.amount ?? seasonalCost.amount,
+                    currency: prices.currency,
+                    type: priceElement.type,
+                    excludeFromSimulation: priceElement.excludeFromSimulation
+                ))
             }
 
-            result[currentTime] = (fixed: fixedEntries, variable: variableEntries)
+            result[currentTime] = entries
             currentTime = currentTime.addingTimeInterval(intervalSeconds)
         }
 
@@ -111,8 +127,7 @@ extension HomeConsumption {
             currency: UserSettings.shared.currencyIdentifier,
             pricesIncludeVAT: serviceType.includingVAT,
             granularity: serviceType.granularity,
-            fixedPrices: [:],
-            variablePrices: [:]
+            prices: [:]
         )
         
         let updatedPriceBlocks = try await costPerKWh(

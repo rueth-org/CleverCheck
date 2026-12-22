@@ -21,6 +21,6 @@ protocol PowerConsumptionAPIProtocol {
     var latestAvailableDate: Date? { get }
     var requestURL: URL { get }
     /// Fetch power consumptions in the given time range
-    func fetchPowerConsumptions(from: Date, to: Date?, meteringPoint: String, requestedGranularity: PowerConsumptionGranularity, accessToken: String?) async throws -> [PowerConsumption]
+    func fetchPowerConsumptions(from: Date, to: Date?, meteringPoint: String, requestedGranularity: PowerDataGranularity, accessToken: String?) async throws -> [PowerConsumption]
     static func classString() -> String
 }

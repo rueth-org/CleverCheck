@@ -211,20 +211,11 @@ class TimeBox {
         case daily
         case none
         
-        var powerPriceGranularity: PowerPriceGranularity? {
+        var powerPriceGranularity: PowerDataGranularity? {
             switch self {
             case .yearly: return .month
             case .monthly: return .day
             case .daily: return .hour
-            case .none: return nil
-            }
-        }
-        
-        var powerConsumptionGranularity: PowerConsumptionGranularity? {
-            switch self {
-            case .yearly: return .monthly
-            case .monthly: return .daily
-            case .daily: return .hourly
             case .none: return nil
             }
         }

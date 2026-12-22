@@ -43,7 +43,7 @@ extension HomeConsumption {
     ///   - mergePolicy: Merge behavior for existing values.
     func updateConsumptions(
         accessToken: String,
-        granularity: PowerConsumptionGranularity,
+        granularity: PowerDataGranularity,
         mergePolicy: ConsumptionMergePolicy = .replaceInRange
     ) async throws {
         // Ensure we have a metering point ID to work with.
