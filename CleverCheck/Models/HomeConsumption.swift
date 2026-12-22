@@ -408,6 +408,8 @@ final class HomeConsumption: Comparable {
         let timeBoxStart = await max(timeBox.timePeriod?.start ?? validFrom, validFrom)
         let timeBoxEnd = await min(timeBox.timePeriod?.end ?? validUntil, validUntil)
         
+        guard validUntil > validFrom, timeBoxEnd > timeBoxStart else { return [:] }
+        
         var result = [Date: PeriodDTO]()
         if
             calculateData,
@@ -456,54 +458,51 @@ final class HomeConsumption: Comparable {
                 currentDate = nextDate
             }
         } else {
-            // In the invoice, we only have total values across the entire period from validFrom to validUntil, so we need to split them into even chunks based on the granularity within the given timeBox
-            
-            // Calculate the time portion of the time box in home consumption
-            let timePortion = timeBoxEnd.timeIntervalSince(timeBoxStart) / validUntil.timeIntervalSince(validFrom)
-            
-            // Calculate the total consumption within the time portion
+            // In the invoice, we only have total values across the entire period from validFrom to validUntil, so we split them across the buckets within the given timeBox.
+            let validDuration = validUntil.timeIntervalSince(validFrom)
+            let selectedDuration = timeBoxEnd.timeIntervalSince(timeBoxStart)
+            let timePortion = selectedDuration / validDuration
             let totalConsumptionKWh = consumptionKWh * timePortion
+            let nominalBucketDuration = TimeInterval(granularity.resolutionMinutes * 60)
             
-            // Calculate the share of one bucket based on the granularity within the time portion
-            let bucketShare = timeBoxEnd.timeIntervalSince(timeBoxStart) / TimeInterval(granularity.resolutionMinutes * 60)
-            
-            // Calculate the consumption per bucket
-            let consumptionPerBucketKWh = totalConsumptionKWh / bucketShare
-            
-            // Calculate the total cost per bucket
-            var costPerBucket = [CostDTO]()
-            if let priceElements {
-                for priceElement in priceElements {
-                    let cost = priceElement.getConvertedCost()
-                    let totalCostInTimePortion: Double
-                    switch priceElement.type {
-                    case .daily:
-                        totalCostInTimePortion = cost.value.amount * Double(numberOfDays) * timePortion
-                    case .once:
-                        totalCostInTimePortion = cost.value.amount * timePortion
-                    case .byConsumption(_):
-                        totalCostInTimePortion = cost.value.amount * totalConsumptionKWh
-                    }
-                    costPerBucket.append(CostDTO(
-                        label: priceElement.label,
-                        valueRaw: totalCostInTimePortion / bucketShare,
-                        currency: cost.value.currency,
-                        type: priceElement.type,
-                        excludeFromSimulation: priceElement.excludeFromSimulation
-                    ))
-                }
-            }
-            
-            // Generate the result array based on the granularity and time portion
             var currentDate = timeBoxStart
             while currentDate < timeBoxEnd {
-                let nextDate = currentDate.addingTimeInterval(TimeInterval(granularity.resolutionMinutes * 60))
-                let bucketEndDate = min(nextDate, timeBoxEnd)
+                let nominalEndDate = currentDate.addingTimeInterval(nominalBucketDuration)
+                let bucketEndDate = min(nominalEndDate, timeBoxEnd)
+                let bucketDuration = bucketEndDate.timeIntervalSince(currentDate)
+                let bucketPortion = bucketDuration / selectedDuration
+                let bucketConsumptionKWh = totalConsumptionKWh * bucketPortion
+                
+                var bucketCost = [CostDTO]()
+                if let priceElements {
+                    for priceElement in priceElements {
+                        let cost = priceElement.getConvertedCost()
+                        let valueRaw: Double
+                        switch priceElement.type {
+                        case .daily:
+                            let totalCostInTimePortion = cost.value.amount * Double(numberOfDays) * timePortion
+                            valueRaw = totalCostInTimePortion * bucketPortion
+                        case .once:
+                            let totalCostInTimePortion = cost.value.amount * timePortion
+                            valueRaw = totalCostInTimePortion * bucketPortion
+                        case .byConsumption(_):
+                            valueRaw = cost.value.amount * bucketConsumptionKWh
+                        }
+                        bucketCost.append(CostDTO(
+                            label: priceElement.label,
+                            valueRaw: valueRaw,
+                            currency: cost.value.currency,
+                            type: priceElement.type,
+                            excludeFromSimulation: priceElement.excludeFromSimulation
+                        ))
+                    }
+                }
+                
                 let periodDTO = PeriodDTO(
                     date: currentDate,
                     granularity: granularity,
-                    consumptionKWh: consumptionPerBucketKWh,
-                    cost: costPerBucket,
+                    consumptionKWh: bucketConsumptionKWh,
+                    cost: bucketCost,
                     consumptionType: consumptionType
                 )
                 result[currentDate] = periodDTO
