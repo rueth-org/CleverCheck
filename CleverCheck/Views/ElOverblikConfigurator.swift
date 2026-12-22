@@ -148,7 +148,7 @@ struct ElOverblikConfigurator: View {
         }
         
         // Determine granularity for the selected metering point
-        guard let meteringPointGranularity = meteringPoints.first { $0.meteringPointId == selectedMeteringPointID }?.meterReadingOccurrence else {
+        guard let meteringPointGranularity = meteringPoints.first(where: { $0.meteringPointId == selectedMeteringPointID })?.meterReadingOccurrence else {
             errorMessage = NSLocalizedString("Could not determine granularity for the selected metering point.", comment: "")
             return
         }

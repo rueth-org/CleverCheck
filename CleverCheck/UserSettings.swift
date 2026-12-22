@@ -270,6 +270,11 @@ final class UserSettings: ObservableObject {
     private init() {
         // Initialize published property from stored string
         preferredCurrencies = preferredCurrenciesRaw.split(separator: ",").map { String($0) }
+        
+        // Initialize value source from stored string
+        if let stored = HomeConsumption.ValueSource(rawValue: valueSourceRaw) {
+            valueSource = stored
+        }
 
         // Initialize fuelConsumptionUnit from stored AppStorage string
         if let stored = FuelConsumptionUnit(symbol: fuelConsumptionUnitRaw) {

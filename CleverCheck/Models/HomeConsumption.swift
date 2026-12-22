@@ -32,6 +32,17 @@ final class HomeConsumption: Comparable {
         var description: String {
             NSLocalizedString(self.rawValue, comment: "")
         }
+        
+        var longDescription: String {
+            switch self {
+            case .invoice:
+                return NSLocalizedString("When using invoiced values, home consumptions and cost are calculated based on the entered values (most probably from an invoice).", comment: "")
+            case .calculated:
+                return NSLocalizedString("When using calculated values, the app tries to get measured values from a public data source (if configured) and processes related charging sessions to calculate home consumption and cost.", comment: "")
+            case .automatic:
+                return NSLocalizedString("When set to 'automatic', the app tries to first calculate and falls back to invoice values.", comment: "")
+            }
+        }
     }
     
     struct CostDTO: Hashable, Codable {
@@ -160,12 +171,14 @@ final class HomeConsumption: Comparable {
         let currency: String
         let pricesIncludeVAT: Bool
         let granularity: PowerDataGranularity
-        var prices: [Date: [CostDTO]]
+        var prices: [Date: [CostDTO]]?
         
         func getPrices(for date: Date) -> [CostDTO] {
-            guard let latestDate = prices.keys
-                .filter({ $0 <= date })
-                .max(),
+            guard
+                let prices,
+                let latestDate = prices.keys
+                    .filter({ $0 <= date })
+                    .max(),
                 let latestPrices = prices[latestDate]
             else {
                 return []
@@ -175,6 +188,7 @@ final class HomeConsumption: Comparable {
         }
         
         func getPrices(from: Date, to: Date) -> [Date: [CostDTO]] {
+            guard let prices else { return [:] }
             let sortedDates = Set(prices.keys).sorted()
             let filteredDates = sortedDates.filter { $0 >= from && $0 <= to }
             var result = [Date: [CostDTO]]()
@@ -197,11 +211,13 @@ final class HomeConsumption: Comparable {
             let rangeStart = from ?? homeConsumptionValidFrom
             let rangeEnd = to ?? homeConsumptionValidTo
 
+            var prices = prices ?? [:]
             prices = prices.filter { $0.key < rangeStart || $0.key > rangeEnd }
             
             for (timestamp, priceBlock) in priceBlocks {
                 prices[timestamp] = priceBlock.map { priceConsideringVAT(for: $0) }
             }
+            self.prices = prices
         }
 
         private func priceConsideringVAT(for price: CostDTO) -> CostDTO {
