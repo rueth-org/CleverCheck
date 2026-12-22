@@ -139,7 +139,7 @@ struct PriceElementEditor: View {
             if let priceElement {
                 // Edit the incoming price element
                 label = priceElement.label
-                amount = priceElement.getConvertedCost().value
+                amount = priceElement.amount
                 includesVAT = priceElement.isGross
                 elementType = priceElement.type
                 vatRate = priceElement.vatRate
