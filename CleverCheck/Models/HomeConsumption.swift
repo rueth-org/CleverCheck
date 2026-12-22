@@ -163,20 +163,15 @@ final class HomeConsumption: Comparable {
         var prices: [Date: [CostDTO]]
         
         func getPrices(for date: Date) -> [CostDTO] {
-            var result = [CostDTO]()
-            let sortedPrices = prices.sorted { $0.key < $1.key }
-            for (priceDate, prices) in sortedPrices {
-                if date >= priceDate {
-                    // Convert prices if includingVAT is different from the stored prices
-                    prices.forEach { price in
-                        result.append(priceConsideringVAT(for: price))
-                    }
-                } else {
-                    break
-                }
+            guard let latestDate = prices.keys
+                .filter({ $0 <= date })
+                .max(),
+                let latestPrices = prices[latestDate]
+            else {
+                return []
             }
-            
-            return result
+
+            return latestPrices.map { priceConsideringVAT(for: $0) }
         }
         
         func getPrices(from: Date, to: Date) -> [Date: [CostDTO]] {
