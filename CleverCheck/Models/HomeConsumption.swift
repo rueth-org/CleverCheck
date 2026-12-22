@@ -399,7 +399,7 @@ final class HomeConsumption: Comparable {
     //
     
     func data(in timeBox: TimeBox, modelContext: ModelContext) async throws -> [Date: PeriodDTO] {
-        guard let granularity = await timeBox.selectedResolution.powerPriceGranularity else { return [:] }
+        guard let granularity = await timeBox.selectedResolution.powerDataGranularity else { return [:] }
         let timeBoxStart = await max(timeBox.timePeriod?.start ?? validFrom, validFrom)
         let timeBoxEnd = await min(timeBox.timePeriod?.end ?? validUntil, validUntil)
         

@@ -67,7 +67,7 @@ final class Location: Identifiable {
     
     @MainActor
     func data(in timeBox: TimeBox, modelContext: ModelContext) async throws -> [HomeConsumption.PeriodDTO] {
-        guard let granularity = timeBox.selectedResolution.powerPriceGranularity else { return [] }
+        guard let granularity = timeBox.selectedResolution.powerDataGranularity else { return [] }
         typealias PeriodDTO = HomeConsumption.PeriodDTO
         
         // Build a cache key using essential inputs that influence the result
@@ -170,7 +170,7 @@ final class Location: Identifiable {
     
     @MainActor
     private func refundedChargingPerPeriod(in timeBox: TimeBox, modelContext: ModelContext) async -> [Date: (consumption: Measurement<UnitEnergy>, cost: Cost)] {
-        guard let granularity = timeBox.selectedResolution.powerPriceGranularity else { return [:] }
+        guard let granularity = timeBox.selectedResolution.powerDataGranularity else { return [:] }
         
         // Load all charging cost plans
         let request = FetchDescriptor<ChargingCostPlan>(predicate: #Predicate<ChargingCostPlan> { _ in true })

@@ -211,7 +211,7 @@ class TimeBox {
         case daily
         case none
         
-        var powerPriceGranularity: PowerDataGranularity? {
+        var powerDataGranularity: PowerDataGranularity? {
             switch self {
             case .yearly: return .month
             case .monthly: return .day

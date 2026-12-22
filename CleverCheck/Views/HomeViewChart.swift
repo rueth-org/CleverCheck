@@ -36,7 +36,10 @@ struct HomeViewChart: View {
     private var filteredHomeData: [PeriodData] {
         // Build a set of allowed types according to the five filter flags.
         var allowedTypes = Set<HomeConsumption.ConsumptionType>()
-        if showHomeData { allowedTypes.insert(.home) }
+        if showHomeData {
+            allowedTypes.insert(.total)
+            allowedTypes.insert(.home)
+        }
         if showChargingData { allowedTypes.insert(.charging) }
         if showChargingRefundedData { allowedTypes.insert(.chargingRefunded) }
         if showRefundingOtherPlanData { allowedTypes.insert(.refundingOtherPlan) }
@@ -62,6 +65,23 @@ struct HomeViewChart: View {
     var body: some View {
         VStack(spacing: 8) {
             invoiceChart
+                // Re-run the async task whenever the selected time box, the
+                // selected location, or the value source changes so the charging cost data updates
+                // correctly when the parent updates either `timeBox` or the `location`.
+                // We include the location's id in the task id so switching locations triggers
+                // the task to re-run and refresh `chargingCostData` and
+                // `specificCost` state.
+                .task(id: "\(timeBox.selectedResolution)-\(timeBox.selectedDate.timeIntervalSince1970)-\(location.id.uuidString)-\(settings.valueSource.rawValue)") {
+                    do {
+                        data = try await location.data(
+                            in: timeBox,
+                            modelContext: modelContext
+                        )
+                    } catch {
+                        activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
+                        showingAlert = true
+                    }
+                }
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -73,19 +93,6 @@ struct HomeViewChart: View {
                 .tint(noFiltersOn(Set(data.map { $0.consumptionType })) ? .primary : .blue)
                 .sheet(isPresented: $showingFilterSelection) {
                     invoiceFilterSheet
-                }
-            }
-        }
-        .onAppear {
-            Task {
-                do {
-                    data = try await location.data(
-                        in: timeBox,
-                        modelContext: modelContext
-                    )
-                } catch {
-                    activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
-                    showingAlert = true
                 }
             }
         }
