@@ -258,8 +258,8 @@ final class PowerPriceDataService {
             result.append(lastBefore)
         }
 
-        // Then include all elements within [start, end]
-        let inRange = sorted.filter { $0.timeUTC >= start && $0.timeUTC <= end }
+        // Then include all elements within [start, end)
+        let inRange = sorted.filter { $0.timeUTC >= start && $0.timeUTC < end }
         result.append(contentsOf: inRange)
 
         return result
@@ -392,9 +392,9 @@ final class PowerPriceDataService {
             queryItems.append(URLQueryItem(name: "filter", value: "time_utc,ge,\(PowerPriceDataService.shared.dateToMysqlDatetime(from))"))
         }
         
-        // Filter entries earlier or equal than to
+        // Filter entries strictly before the exclusive end
         if let to = to {
-            queryItems.append(URLQueryItem(name: "filter", value: "time_utc,le,\(PowerPriceDataService.shared.dateToMysqlDatetime(to))"))
+            queryItems.append(URLQueryItem(name: "filter", value: "time_utc,lt,\(PowerPriceDataService.shared.dateToMysqlDatetime(to))"))
         }
         
         return queryItems

@@ -49,8 +49,9 @@ extension HomeConsumption {
         // Query the API only for the selected range.
         let result = try await PowerConsumptionDataService.shared.consumptions(for: self, from: rangeStart, to: rangeEnd)
         
-        // Normalize to non-negative values and deterministic key set.
+        // Normalize to non-negative values and keep the internal range half-open: [rangeStart, rangeEnd).
         let normalizedImported = result.reduce(into: [Date: Double]()) { partial, entry in
+            guard entry.timeUTC >= rangeStart, entry.timeUTC < rangeEnd else { return }
             partial[entry.timeUTC] = max(entry.consumption.converted(to: .kilowattHours).value, 0.0)
         }
 
@@ -68,7 +69,7 @@ extension HomeConsumption {
 
         case .replaceInRange:
             var merged = existing.consumptionsKWh.filter { timestamp, _ in
-                timestamp < rangeStart || timestamp > rangeEnd
+                timestamp < rangeStart || timestamp >= rangeEnd
             }
 
             for (timestamp, value) in normalizedImported {
