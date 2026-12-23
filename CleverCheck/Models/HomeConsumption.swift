@@ -315,8 +315,14 @@ final class HomeConsumption: Comparable {
         }
         
         func consumption(in monthString: String) -> Measurement<UnitEnergy> {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = timeZone
+            formatter.dateFormat = "yyyy-MM"
+            
             let totalConsumption = consumptionsKWh.filter {
-                monthString == UserSettings.shared.groupingDateFormatter.string(from: $0.key)
+                monthString == formatter.string(from: $0.key)
             }.reduce(0.0) { $0 + $1.value }
             return .init(value: totalConsumption, unit: .kilowattHours)
         }
