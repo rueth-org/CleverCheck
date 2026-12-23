@@ -167,7 +167,7 @@ final class Location: Identifiable {
         // Get the aggregated data per session and sum them up per period. We use the granularity to determine the grouping key for each session.
         var periodData: [Date: (consumption: Measurement<UnitEnergy>, cost: Cost)] = [:]
         for session in relatedSessionsInRange {
-            let sessionData = await session.aggregatedData(period: granularity, modelContext: modelContext)
+            let sessionData = await session.aggregatedData(period: granularity)
             
             // Add to periodData
             for (periodKey, data) in sessionData {

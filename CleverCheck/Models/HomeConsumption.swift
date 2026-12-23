@@ -659,7 +659,7 @@ final class HomeConsumption: Comparable {
     
     func dataFromRelatedChargingSessions(granularity: PowerDataGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
         if let chargingSessions, !chargingSessions.isEmpty {
-            return await getSessionData(chargingSessions, granularity, modelContext)
+            return await getSessionData(chargingSessions, granularity)
         } else {
             return nil
         }
@@ -667,18 +667,18 @@ final class HomeConsumption: Comparable {
     
     func dataFromRelatedRefundedChargingSessions(granularity: PowerDataGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
         if let refundedChargingSessions, !refundedChargingSessions.isEmpty {
-            return await getSessionData(refundedChargingSessions, granularity, modelContext)
+            return await getSessionData(refundedChargingSessions, granularity)
         } else {
             return nil
         }
     }
     
-    private func getSessionData(_ chargingSessions: [ChargingSession], _ granularity: PowerDataGranularity?, _ modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
+    private func getSessionData(_ chargingSessions: [ChargingSession], _ granularity: PowerDataGranularity?) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
         // Aggregate the data from related charging sessions based on the specified granularity
         var aggregatedData: [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]
         aggregatedData = [:]
         for session in chargingSessions {
-            let sessionData = await session.aggregatedData(period: granularity, modelContext: modelContext)
+            let sessionData = await session.aggregatedData(period: granularity)
             for (date, data) in sessionData {
                 if let existingData = aggregatedData[date] {
                     aggregatedData[date] = (energy: existingData.energy + data.energy, cost: existingData.cost + data.cost)
