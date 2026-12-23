@@ -390,13 +390,19 @@ final class HomeConsumption: Comparable {
     
     /// Calculates the number of days covered in each month within the validFrom to validUntil range.
     private var daysPerMonth: [String: Int] {
-        let calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = prices?.timeZone ?? consumptions?.timeZone ?? .current
+        let monthFormatter = DateFormatter()
+        monthFormatter.locale = Locale(identifier: "en_US_POSIX")
+        monthFormatter.calendar = calendar
+        monthFormatter.timeZone = calendar.timeZone
+        monthFormatter.dateFormat = "yyyy-MM"
         
-        // Determine the number of days for each of the covered months, and store them in a dictionary
+        // Determine the number of days in each covered month using the stored data timezone.
         var daysPerMonth: [String: Int] = [:]
         var currentDate = validFrom
         while currentDate < validUntil {
-            let monthKey = UserSettings.shared.groupingDateFormatter.string(from: currentDate)
+            let monthKey = monthFormatter.string(from: currentDate)
             
             // Determine the start of the month and next month
             let startOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: currentDate))!
@@ -422,7 +428,8 @@ final class HomeConsumption: Comparable {
     }
     
     private var numberOfDays: Int {
-        let calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = prices?.timeZone ?? consumptions?.timeZone ?? .current
         let startDate = calendar.startOfDay(for: validFrom)
         let endDate = calendar.startOfDay(for: validUntil.addingTimeInterval(-1))
         let components = calendar.dateComponents([.day], from: startDate, to: endDate)
