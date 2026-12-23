@@ -345,9 +345,10 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
                     }
                     let timestamp = periodStartDate.addingTimeInterval((positionDouble - 1) * Double(returnedGranularity.resolutionMinutes) * 60)
                     
-                    // The ElOverblik data are in local time (Copenhagen), so we need to convert to UTC for storage.
+                    // The API timestamp contains `Z`, so ISO8601 parsing already returns the UTC instant.
+                    // Keep the Copenhagen timezone as metadata for display and calendar operations.
                     let timeZone = TimeZone(identifier: "Europe/Copenhagen")!
-                    let timeUTC = timestamp.addingTimeInterval(-TimeInterval(timeZone.secondsFromGMT(for: timestamp)))
+                    let timeUTC = timestamp
                     
                     // Convert to kWh using Measurement<UnitEnergy>
                     let measurement = Measurement<UnitEnergy>(value: quantityDouble, unit: apiValueUnit)
