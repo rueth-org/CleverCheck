@@ -117,8 +117,9 @@ struct HomeConsumptionEditor: View {
             }
             
             // Related directly linked charging sessions
+            let totalChargingSessionsConsumption = totalConsumption(for: homeConsumption?.chargingSessions)
             HStack {
-                Text("\(homeConsumption?.chargingSessions?.count ?? 0) related charging sessions")
+                Text("\(homeConsumption?.chargingSessions?.count ?? 0) related charging sessions: \(totalChargingSessionsConsumption.formatted())")
                 Spacer()
                 if homeConsumption != nil {
                     Button {
@@ -139,8 +140,9 @@ struct HomeConsumptionEditor: View {
             }
             
             // Related charging sessions, where this home consumption is being refunded
+            let totalRefundedChargingSessionsConsumption = totalConsumption(for: homeConsumption?.refundedChargingSessions)
             HStack {
-                Text("\(homeConsumption?.refundedChargingSessions?.count ?? 0) related refunded charging sessions")
+                Text("\(homeConsumption?.refundedChargingSessions?.count ?? 0) related refunded charging sessions: \(totalRefundedChargingSessionsConsumption.formatted())")
                 Spacer()
                 if homeConsumption != nil {
                     Button(action: {
@@ -160,7 +162,14 @@ struct HomeConsumptionEditor: View {
                 }
             }
             
-            Text("Home consumption")
+            if let homeConsumptionConsumption = homeConsumption?.consumption {
+                let remainingConsumption = homeConsumptionConsumption - totalChargingSessionsConsumption - totalRefundedChargingSessionsConsumption
+                HStack {
+                    Text("Home consumption")
+                    Spacer()
+                    Text(remainingConsumption.formatted())
+                }
+            }
             
             // Comments
             TextField("Comments", text: $comment, axis: .vertical)
@@ -377,5 +386,14 @@ struct HomeConsumptionEditor: View {
         navigationPath.removeLast()
         modelContext.delete(homeConsumption)
         try? modelContext.save()
+    }
+    
+    private func totalConsumption(for chargingSessions: [ChargingSession]?) -> Measurement<UnitEnergy> {
+        guard let chargingSessions = chargingSessions else {
+            return Measurement<UnitEnergy>(value: 0.0, unit: .kilowattHours)
+        }
+        return chargingSessions.reduce(Measurement<UnitEnergy>(value: 0.0, unit: .kilowattHours)) { partialResult, chargingSession in
+            partialResult + chargingSession.chargedEnergy
+        }
     }
 }

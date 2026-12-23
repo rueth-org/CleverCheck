@@ -718,7 +718,7 @@
         }
       }
     },
-    "%lld related charging sessions" : {
+    "%lld related charging sessions: %@" : {
       "localizations" : {
         "da" : {
           "variations" : {
@@ -726,19 +726,19 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld relateret ladesession"
+                  "value" : "%1$lld relateret ladesession: %2$@"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld relaterede ladesessioner"
+                  "value" : "%1$lld relaterede ladesessioner: %2$@"
                 }
               },
               "zero" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld relaterede ladesessioner"
+                  "value" : "%1$lld relaterede ladesessioner: %2$@"
                 }
               }
             }
@@ -749,20 +749,20 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld verwandter Ladevorgang"
+                  "state" : "translated",
+                  "value" : "%1$lld verknüpfter Ladevorgang: %2$@"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld verwandte Ladevorgänge"
+                  "state" : "translated",
+                  "value" : "%1$lld verknüpfte Ladevorgänge: %2$@"
                 }
               },
               "zero" : {
                 "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld verwandte Ladevorgänge"
+                  "state" : "translated",
+                  "value" : "%1$lld verknüpfte Ladevorgänge: %2$@"
                 }
               }
             }
@@ -774,19 +774,19 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld related charging session"
+                  "value" : "%1$lld related charging session: %2$@"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld related charging sessions"
+                  "value" : "%1$lld related charging sessions: %2$@"
                 }
               },
               "zero" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld related charging sessions"
+                  "value" : "%1$lld related charging sessions: %2$@"
                 }
               }
             }
@@ -794,7 +794,7 @@
         }
       }
     },
-    "%lld related refunded charging sessions" : {
+    "%lld related refunded charging sessions: %@" : {
       "localizations" : {
         "da" : {
           "variations" : {
@@ -802,19 +802,19 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld relateret refunderet ladesession"
+                  "value" : "%1$lld relateret refunderet ladesession: %2$@"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld relaterede refunderede ladesessioner"
+                  "value" : "%1$lld relaterede refunderede ladesessioner: %2$@"
                 }
               },
               "zero" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld relaterede refunderede ladesessioner"
+                  "value" : "%1$lld relaterede refunderede ladesessioner: %2$@"
                 }
               }
             }
@@ -825,20 +825,20 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld verwandter rückerstatteter Ladevorgang"
+                  "state" : "translated",
+                  "value" : "%1$lld verknüpfter rückerstatteter Ladevorgang: %2$@"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld verwandte rückerstattete Ladevorgänge"
+                  "state" : "translated",
+                  "value" : "%1$lld verknüpfte rückerstattete Ladevorgänge: %2$@"
                 }
               },
               "zero" : {
                 "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld verwandte rückerstattete Ladevorgänge"
+                  "state" : "translated",
+                  "value" : "%1$lld verknüpfte rückerstattete Ladevorgänge: %2$@"
                 }
               }
             }
@@ -850,19 +850,19 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld related refunded charging session"
+                  "value" : "%1$lld related refunded charging session: %2$@"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld related refunded charging sessions"
+                  "value" : "%1$lld related refunded charging sessions: %2$@"
                 }
               },
               "zero" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "%lld related refunded charging sessions"
+                  "value" : "%1$lld related refunded charging sessions: %2$@"
                 }
               }
             }
@@ -3009,7 +3009,21 @@
     },
     "Failed to remove refresh token:" : {
       "comment" : "A warning message that indicates that the refresh token could not be removed. The error is provided as a context.",
-      "isCommentAutoGenerated" : true
+      "isCommentAutoGenerated" : true,
+      "localizations" : {
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kunne ikke fjerne refresh-token:"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fehler beim Entfernen des Refresh-Tokens:"
+          }
+        }
+      }
     },
     "Failed to save metering point:" : {
       "comment" : "A localized error message.",
@@ -3031,7 +3045,21 @@
     },
     "Failed to save refresh token:" : {
       "comment" : "A localized error message.",
-      "isCommentAutoGenerated" : true
+      "isCommentAutoGenerated" : true,
+      "localizations" : {
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kunne ikke gemme refresh-token:"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fehler beim Speichern des Refresh-Tokens:"
+          }
+        }
+      }
     },
     "Fatal Error" : {
       "extractionState" : "manual",
@@ -5944,11 +5972,39 @@
     },
     "Save your ElOverblik refresh token above before selecting a metering point." : {
       "comment" : "A message displayed when the user has not saved their ElOverblik refresh token.",
-      "isCommentAutoGenerated" : true
+      "isCommentAutoGenerated" : true,
+      "localizations" : {
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gem dit ElOverblik-refresh-token ovenfor, før du vælger et målepunkt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Speichern Sie oben Ihr ElOverblik-Refresh-Token, bevor Sie einen Messpunkt auswählen."
+          }
+        }
+      }
     },
     "Save your ElOverblik refresh token first." : {
       "comment" : "A message displayed when the refresh token is not saved.",
-      "isCommentAutoGenerated" : true
+      "isCommentAutoGenerated" : true,
+      "localizations" : {
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gem først dit ElOverblik-refresh-token."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Speichern Sie zuerst Ihr ElOverblik-Refresh-Token."
+          }
+        }
+      }
     },
     "Seasonal Prices" : {
       "comment" : "The title of the view.",
@@ -6217,44 +6273,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ladevorgang gestartet: %@"
-          }
-        }
-      }
-    },
-    "Set your ElOverblik refresh token in Settings before selecting a metering point." : {
-      "comment" : "A message displayed when the user hasn't set their ElOverblik refresh token.",
-      "extractionState" : "stale",
-      "isCommentAutoGenerated" : true,
-      "localizations" : {
-        "da" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Angiv dit ElOverblik-refresh-token i Indstillinger, før du vælger et målepunkt."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legen Sie Ihr ElOverblik-Refresh-Token in den Einstellungen fest, bevor Sie einen Messpunkt auswählen."
-          }
-        }
-      }
-    },
-    "Set your ElOverblik refresh token in Settings first." : {
-      "comment" : "A message displayed when the refresh token is not set.",
-      "extractionState" : "stale",
-      "isCommentAutoGenerated" : true,
-      "localizations" : {
-        "da" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Angiv først dit ElOverblik-refresh-token i Indstillinger."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legen Sie zuerst Ihr ElOverblik-Refresh-Token in den Einstellungen fest."
           }
         }
       }
