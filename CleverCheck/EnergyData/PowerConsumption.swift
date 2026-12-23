@@ -14,11 +14,6 @@ struct PowerConsumption: Codable, Hashable, Comparable {
     var granularity: PowerDataGranularity
     var consumption: Measurement<UnitEnergy>
     
-    var timeLocal: Date {
-        let secondsFromUTC = TimeInterval(timeZone.secondsFromGMT(for: timeUTC))
-        return Date(timeInterval: secondsFromUTC, since: timeUTC)
-    }
-    
     init(serviceName: String, timeUTC: Date, timeZone: TimeZone = .current, granularity: PowerDataGranularity, consumption: Measurement<UnitEnergy>) {
         self.serviceName = serviceName
         self.timeUTC = timeUTC

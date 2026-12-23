@@ -80,11 +80,6 @@ struct PowerPrice: Codable, Hashable {
     var granularity: PowerDataGranularity
     var pricePerKWh: Cost
     
-    var timeLocal: Date {
-        let secondsFromUTC = TimeInterval(timeZone.secondsFromGMT(for: timeUTC))
-        return Date(timeInterval: secondsFromUTC, since: timeUTC)
-    }
-    
     init(serviceName: String, region: String, timeUTC: Date, timeZone: TimeZone = .current, granularity: PowerDataGranularity, pricePerKWh: Cost) {
         self.serviceName = serviceName
         self.region = region

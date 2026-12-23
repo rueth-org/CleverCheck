@@ -212,10 +212,12 @@ final class PowerPriceDataService {
     }
 
     private func findMatchingPrice(in prices: [PowerPrice], for time: Date, region: String?) -> PowerPrice? {
-        let calendar = Calendar.current
-        // Match using timeLocal. Match by hour granularity.
+        // Compare the absolute UTC instant while interpreting calendar components in the
+        // provider's timezone. A Date itself does not carry a timezone.
         for price in prices where (region == nil || price.region == region) {
-            if calendar.isDate(price.timeLocal, equalTo: time, toGranularity: price.granularity.granularity) {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = price.timeZone
+            if calendar.isDate(price.timeUTC, equalTo: time, toGranularity: price.granularity.granularity) {
                 return price
             }
         }
