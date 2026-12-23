@@ -11,10 +11,10 @@ import Foundation
 protocol PowerConsumptionAPIProtocol {
     /// Version of the data model used by the provider implementation
     static var currentDataModelVersion: String { get }
+    static var timeZone: String { get }
     /// Default initializer requirement so implementations can be instantiated by name
     init()
     var name: String { get }
-    var timeZone: String { get }
     var websiteURL: URL? { get }
     var apiDocumentationURL: URL? { get }
     var supportsHistoricalConsumptions: Bool { get }

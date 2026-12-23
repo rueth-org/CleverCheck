@@ -140,11 +140,10 @@ final class PowerPriceDataService {
         guard let providerType = findProviderType(named: serviceName) else {
             throw EnergyDataError.serviceClassNotFound(serviceName)
         }
-        let providerInstance: PowerPriceAPIProtocol = providerType.init()
         let region = location.powerPriceRegion
         var calendar = Calendar(identifier: .gregorian)
-        guard let timeZone = TimeZone(identifier: providerInstance.timeZone) else {
-            throw EnergyDataError.invalidData("Invalid timezone identifier: \(providerInstance.timeZone)")
+        guard let timeZone = TimeZone(identifier: providerType.timeZone) else {
+            throw EnergyDataError.invalidData("Invalid timezone identifier: \(providerType.timeZone)")
         }
         calendar.timeZone = timeZone
 
@@ -188,6 +187,7 @@ final class PowerPriceDataService {
                         throw EnergyDataError.invalidData("Cannot determine start of next month")
                     }
                     
+                    let providerInstance: PowerPriceAPIProtocol = providerType.init()
                     let fetchedPrices = try await providerInstance.fetchPowerPrices(from: startOfMonth, to: startOfNextMonth, for: region != nil ? [region!] : nil, includingVAT: UserSettings.shared.displayGrossPrices)
                     collected.append(contentsOf: fetchedPrices)
                     

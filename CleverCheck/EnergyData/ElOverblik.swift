@@ -42,8 +42,8 @@ extension PowerDataGranularity {
 
 final class ElOverblik: PowerConsumptionAPIProtocol {
     static let currentDataModelVersion: String = "1"
+    static let timeZone: String = "Europe/Copenhagen"
     var name: String { "ElOverblik" }
-    var timeZone: String { "Europe/Copenhagen" }
     var websiteURL: URL? { URL(string: "https://www.eloverblik.dk/")! }
     var apiDocumentationURL: URL? { URL(string: "https://api.eloverblik.dk/customerapi/index.html")! }
     var supportsHistoricalConsumptions: Bool { true }
@@ -51,7 +51,7 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
     // The API only supports the current year plus the 5 years before
     var earliestAvailableDate: Date? {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: timeZone)!
+        calendar.timeZone = TimeZone(identifier: Self.timeZone)!
         let startOfCurrentYear = calendar.date(from: calendar.dateComponents([.year], from: Date()))
         return startOfCurrentYear.flatMap { calendar.date(byAdding: .year, value: -5, to: $0) }
     }
@@ -274,7 +274,7 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
     func datesAreValid(start: Date, end: Date) throws {
         // The API requires distinct calendar dates and does not accept end dates in the future.
         var calendar = Calendar(identifier: .gregorian)
-        guard let timeZone = TimeZone(identifier: self.timeZone) else {
+        guard let timeZone = TimeZone(identifier: Self.timeZone) else {
             throw PowerConsumptionDataService.ConsumptionDataError.invalidTimezone
         }
         calendar.timeZone = timeZone
@@ -306,7 +306,7 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = TimeZone(identifier: "Europe/Copenhagen")!
+        formatter.timeZone = TimeZone(identifier: Self.timeZone)!
         formatter.dateFormat = "yyyy-MM-dd"
 
         let fromString = formatter.string(from: from)
@@ -364,7 +364,7 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
                     
                     // The API timestamp contains `Z`, so ISO8601 parsing already returns the UTC instant.
                     // Keep the Copenhagen timezone as metadata for display and calendar operations.
-                    let timeZone = TimeZone(identifier: "Europe/Copenhagen")!
+                    let timeZone = TimeZone(identifier: Self.timeZone)!
                     let timeUTC = timestamp
                     
                     // Convert to kWh using Measurement<UnitEnergy>

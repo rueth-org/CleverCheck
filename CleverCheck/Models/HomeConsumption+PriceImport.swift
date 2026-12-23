@@ -96,7 +96,8 @@ extension HomeConsumption {
             for priceElement in priceElementsSpecific {
                 let seasonalCost = priceElement.getConvertedCost(
                     startTime: currentTime,
-                    endTime: tempEndTime
+                    endTime: tempEndTime,
+                    timeZone: prices.timeZone
                 ).value
                 entries.append(CostDTO(
                     label: priceElement.label,
@@ -123,10 +124,15 @@ extension HomeConsumption {
             return
         }
         
+        guard let timeZone = TimeZone(identifier: serviceType.timeZone) else {
+            return
+        }
+        
         var prices = self.prices ?? HomeConsumption.PowerPrices(
             currency: UserSettings.shared.currencyIdentifier,
             pricesIncludeVAT: serviceType.includingVAT,
             granularity: serviceType.granularity,
+            timeZone: timeZone,
             prices: [:]
         )
         

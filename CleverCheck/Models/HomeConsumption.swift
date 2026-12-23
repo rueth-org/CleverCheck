@@ -195,6 +195,7 @@ final class HomeConsumption: Comparable {
         let currency: String
         let pricesIncludeVAT: Bool
         let granularity: PowerDataGranularity
+        let timeZone: TimeZone
         var prices: [Date: [CostDTO]]? // Dates are expected as UTC
         
         func getPrices(for dateUTC: Date) -> [CostDTO] {
@@ -739,9 +740,9 @@ final class HomeConsumption: Comparable {
         return .init(amount: 0.0)
     }
     
-    private func sumOfPriceElements(_ priceElements: [PriceElement], valueSource: ValueSource, startTime: Date? = nil, endTime: Date? = nil) -> Cost {
+    private func sumOfPriceElements(_ priceElements: [PriceElement], valueSource: ValueSource, startTime: Date? = nil, endTime: Date? = nil, timeZone: TimeZone? = nil) -> Cost {
         return .init(
-            amount: priceElements.reduce(0.0) { $0 + $1.getConvertedCost(startTime: startTime, endTime: endTime).value.amount }
+            amount: priceElements.reduce(0.0) { $0 + $1.getConvertedCost(startTime: startTime, endTime: endTime, timeZone: timeZone).value.amount }
         )
     }
     

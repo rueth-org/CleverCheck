@@ -156,8 +156,8 @@ struct ElOverblikConfigurator: View {
             errorMessage = NSLocalizedString("Invalid granularity for the selected metering point: \(meteringPointGranularity)", comment: "")
             return
         }
-        guard let timeZone = TimeZone(identifier: apiClient.timeZone) else {
-            errorMessage = NSLocalizedString("Invalid timezone for the selected metering point: \(apiClient.timeZone)", comment: "")
+        guard let timeZone = TimeZone(identifier: ElOverblik.timeZone) else {
+            errorMessage = NSLocalizedString("Invalid timezone for the selected metering point: \(ElOverblik.timeZone)", comment: "")
             return
         }
 

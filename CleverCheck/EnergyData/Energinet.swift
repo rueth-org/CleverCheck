@@ -30,16 +30,16 @@ final class Energinet: PowerPriceAPIProtocol {
     static let currentDataModelVersion: String = "1"
     static let granularity: PowerDataGranularity = .quarterHour
     static let includingVAT: Bool = false
+    static let timeZone: String = "Europe/Copenhagen"
     
     var name: String { "Energinet" }
     var logoName: String { "energinet" }
-    var timeZone: String { "Europe/Copenhagen" }
     var websiteURL: URL? { URL(string: "https://www.energidataservice.dk/")! }
     var apiDocumentationURL: URL? { URL(string: "https://www.energidataservice.dk/tso-electricity/api")! }
     var supportsHistoricalPrices: Bool { true }
     var earliestAvailableDate: Date? {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: timeZone)!
+        calendar.timeZone = TimeZone(identifier: Self.timeZone)!
         return calendar.date(from: DateComponents(year: 2015, month: 10, day: 1))
     }
     var latestAvailableDate: Date? { nil }
@@ -52,7 +52,7 @@ final class Energinet: PowerPriceAPIProtocol {
         let dateFormatter = DateFormatter()
         dateFormatter.locale = Locale(identifier: "en_US_POSIX")
         dateFormatter.calendar = Calendar(identifier: .gregorian)
-        dateFormatter.timeZone = TimeZone(identifier: "Europe/Copenhagen")!
+        dateFormatter.timeZone = TimeZone(identifier: timeZone)!
         dateFormatter.dateFormat = "yyyy-MM-dd"
         return dateFormatter
     }()
