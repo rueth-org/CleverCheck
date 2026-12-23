@@ -297,7 +297,8 @@ final class HomeConsumption: Comparable {
         
         func consumption(from startDate: Date, to endDate: Date) -> Measurement<UnitEnergy> {
             // Sum up all consumptions between startDate and endDate. If a consumption period is longer than the requested period, we will only take the portion that falls within the requested period.
-            let calendar = Calendar.current
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(secondsFromGMT: 0)!
             var totalConsumption: Double = 0.0
             for (consumptionStart, consumptionValue) in consumptionsKWh {
                 guard let consumptionEnd = consumptionStart.addingPeriod(granularity, calendar: calendar) else { continue }
