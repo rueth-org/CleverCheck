@@ -43,6 +43,7 @@ extension PowerDataGranularity {
 final class ElOverblik: PowerConsumptionAPIProtocol {
     static let currentDataModelVersion: String = "1"
     var name: String { "ElOverblik" }
+    var timeZone: String { "Europe/Copenhagen" }
     var websiteURL: URL? { URL(string: "https://www.eloverblik.dk/")! }
     var apiDocumentationURL: URL? { URL(string: "https://api.eloverblik.dk/customerapi/index.html")! }
     var supportsHistoricalConsumptions: Bool { true }
@@ -268,6 +269,20 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
         return decoded.result
     }
 
+    func datesAreValid(start: Date, end: Date) throws {
+        // The API requires distinct calendar dates and does not accept end dates in the future.
+        var calendar = Calendar(identifier: .gregorian)
+        guard let timeZone = TimeZone(identifier: self.timeZone) else {
+            throw PowerConsumptionDataService.ConsumptionDataError.invalidTimezone
+        }
+        calendar.timeZone = timeZone
+        guard
+            start < end,
+            !calendar.isDate(start, inSameDayAs: end)
+                else {
+            throw PowerConsumptionDataService.ConsumptionDataError.invalidDates
+        }
+    }
     
     /// Retrieves the power consumptions for the specified metering point and time range at the granularity supported by the metering point. The returned consumptions are in local time (Copenhagen) and must be converted to UTC for storage.
     /// - Parameters:

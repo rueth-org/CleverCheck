@@ -46,7 +46,8 @@ extension HomeConsumption {
         }
 
         // The API requires distinct calendar dates and does not accept end dates in the future.
-        let calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Copenhagen")!
         guard
             rangeStart < rangeEnd,
             !calendar.isDate(rangeStart, inSameDayAs: rangeEnd)

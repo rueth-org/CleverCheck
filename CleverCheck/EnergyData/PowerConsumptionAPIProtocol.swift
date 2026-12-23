@@ -14,6 +14,7 @@ protocol PowerConsumptionAPIProtocol {
     /// Default initializer requirement so implementations can be instantiated by name
     init()
     var name: String { get }
+    var timeZone: String { get }
     var websiteURL: URL? { get }
     var apiDocumentationURL: URL? { get }
     var supportsHistoricalConsumptions: Bool { get }
@@ -22,6 +23,7 @@ protocol PowerConsumptionAPIProtocol {
     var requestURL: URL { get }
     var refreshTokenAccount: String { get }
     func accessToken(refreshToken: String) async throws -> String
+    func datesAreValid(start: Date, end: Date) throws
     func fetchPowerConsumptions(from: Date, to: Date?, meteringPoint: String, requestedGranularity: PowerDataGranularity, accessToken: String?) async throws -> [PowerConsumption]
     static func classString() -> String
 }

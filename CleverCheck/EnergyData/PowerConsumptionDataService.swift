@@ -10,9 +10,11 @@ import Foundation
 final class PowerConsumptionDataService {
     enum ConsumptionDataError: Error {
         case missingServiceData
+        case invalidTimezone
         case invalidData(String)
         case serviceClassNotFound(String)
         case noRefreshTokenAccount
+        case invalidDates
         case endDateMissing
         case emptyRefreshToken
         case missingAccessToken
@@ -30,10 +32,6 @@ final class PowerConsumptionDataService {
     let availableProviders: [PowerConsumptionAPIProtocol] = [ElOverblik()]
     
     func consumptions(for homeConsumption: HomeConsumption, from start: Date, to end: Date) async throws -> [PowerConsumption] {
-        guard end >= start else{
-            throw ConsumptionDataError.invalidData("Start date must be before end date")
-        }
-
         guard
             let serviceName = homeConsumption.consumptions?.serviceName,
             let meteringPointID = homeConsumption.consumptions?.meteringPointID,
@@ -46,6 +44,9 @@ final class PowerConsumptionDataService {
             throw ConsumptionDataError.serviceClassNotFound(serviceName)
         }
         let providerInstance = providerType.init()
+        
+        // Check for correct dates
+        try providerInstance.datesAreValid(start: start, end: end)
         
         guard
             let refreshToken = CredentialsStore.read(account: providerInstance.refreshTokenAccount),
