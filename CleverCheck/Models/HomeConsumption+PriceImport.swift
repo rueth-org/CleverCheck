@@ -46,11 +46,19 @@ extension HomeConsumption {
         let energyDataService = PowerPriceDataService.shared
         let energyPrices = try await energyDataService.dayAheadPrices(for: location, from: startTime, to: endTime)
 
-        let intervalSeconds = 60 * Double(resolutionMinutes)
+        guard let granularity = PowerDataGranularity(resolutionMinutes: resolutionMinutes) else {
+            throw PowerPriceDataService.EnergyDataError.invalidData("Unsupported price resolution: \(resolutionMinutes) minutes")
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = prices.timeZone
         var currentTime = startTime
         var result = [Date: [CostDTO]]()
 
         while currentTime < endTime {
+            guard let nextTime = currentTime.addingPeriod(granularity, calendar: calendar), nextTime > currentTime else {
+                break
+            }
+            let intervalSeconds = nextTime.timeIntervalSince(currentTime)
             var entries = [CostDTO]()
 
             let proportion = intervalSeconds / totalDuration
@@ -64,7 +72,9 @@ extension HomeConsumption {
                 ))
             }
 
-            let dailyProportion = intervalSeconds / 86_400
+            let dayStart = calendar.startOfDay(for: currentTime)
+            guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { break }
+            let dailyProportion = intervalSeconds / dayEnd.timeIntervalSince(dayStart)
             for priceElement in priceElementsDaily {
                 entries.append(CostDTO(
                     label: priceElement.label,
@@ -76,8 +86,12 @@ extension HomeConsumption {
             }
 
             if let price = energyPrices.first(where: {
-                $0.timeUTC <= currentTime &&
-                currentTime < $0.timeUTC.addingTimeInterval(Double($0.granularity.resolutionMinutes) * 60)
+                var priceCalendar = Calendar(identifier: .gregorian)
+                priceCalendar.timeZone = $0.timeZone
+                guard let priceEnd = $0.timeUTC.addingPeriod($0.granularity, calendar: priceCalendar) else {
+                    return false
+                }
+                return $0.timeUTC <= currentTime && currentTime < priceEnd
             }) {
                 entries.append(CostDTO(
                     label: NSLocalizedString("Power Price", comment: ""),
@@ -88,11 +102,11 @@ extension HomeConsumption {
                 ))
             } else {
                 // If there is no energy price for this time, we skip it
-                currentTime = currentTime.addingTimeInterval(intervalSeconds)
+                currentTime = nextTime
                 continue
             }
 
-            let tempEndTime = currentTime.addingTimeInterval(intervalSeconds)
+            let tempEndTime = nextTime
             for priceElement in priceElementsSpecific {
                 let seasonalCost = priceElement.getConvertedCost(
                     startTime: currentTime,
@@ -109,7 +123,7 @@ extension HomeConsumption {
             }
 
             result[currentTime] = entries
-            currentTime = currentTime.addingTimeInterval(intervalSeconds)
+            currentTime = nextTime
         }
 
         return result
