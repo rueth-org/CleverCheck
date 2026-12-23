@@ -137,8 +137,16 @@ final class PowerPriceDataService {
             throw EnergyDataError.invalidData("Start date must be before end date")
         }
 
+        guard let providerType = findProviderType(named: serviceName) else {
+            throw EnergyDataError.serviceClassNotFound(serviceName)
+        }
+        let providerInstance: PowerPriceAPIProtocol = providerType.init()
         let region = location.powerPriceRegion
-        let calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
+        guard let timeZone = TimeZone(identifier: providerInstance.timeZone) else {
+            throw EnergyDataError.invalidData("Invalid timezone identifier: \(providerInstance.timeZone)")
+        }
+        calendar.timeZone = timeZone
 
         // Compute first day of start's month
         let startComps = calendar.dateComponents([.year, .month], from: start)
@@ -147,8 +155,7 @@ final class PowerPriceDataService {
         }
 
         var collected: [PowerPrice] = []
-        var providerInstance: PowerPriceAPIProtocol? = nil
-
+        
         var currentMonth = startOfFirstMonth
         while currentMonth <= end {
             let comps = calendar.dateComponents([.year, .month], from: currentMonth)
@@ -173,13 +180,6 @@ final class PowerPriceDataService {
                     collected.append(contentsOf: cached)
                 } else {
                     // Need to fetch from provider for this month
-                    if providerInstance == nil {
-                        guard let providerType = findProviderType(named: serviceName) else {
-                            throw EnergyDataError.serviceClassNotFound(serviceName)
-                        }
-                        providerInstance = providerType.init()
-                    }
-                    
                     // Determine month range for provider call
                     guard let startOfMonth = calendar.date(from: DateComponents(year: year, month: month, day: 1)) else {
                         throw EnergyDataError.invalidData("Cannot determine start of month")
@@ -188,7 +188,7 @@ final class PowerPriceDataService {
                         throw EnergyDataError.invalidData("Cannot determine start of next month")
                     }
                     
-                    let fetchedPrices = try await providerInstance!.fetchPowerPrices(from: startOfMonth, to: startOfNextMonth, for: region != nil ? [region!] : nil, includingVAT: UserSettings.shared.displayGrossPrices)
+                    let fetchedPrices = try await providerInstance.fetchPowerPrices(from: startOfMonth, to: startOfNextMonth, for: region != nil ? [region!] : nil, includingVAT: UserSettings.shared.displayGrossPrices)
                     collected.append(contentsOf: fetchedPrices)
                     
                     // Try to write back to remote; if it fails, write local cache
@@ -351,8 +351,10 @@ final class PowerPriceDataService {
         if let firstPrice = sortedPowerPrices.first, let lastPrice = sortedPowerPrices.last {
             let firstPriceTime = firstPrice.timeUTC
             
-            // We need to add the resolution in minutes to the last price depending on its granularity
-            let lastPriceTime = Calendar.current.date(byAdding: .minute, value: lastPrice.granularity.resolutionMinutes, to: lastPrice.timeUTC)!
+            // Stored price timestamps are UTC, so advance the final interval in UTC.
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+            let lastPriceTime = calendar.date(byAdding: .minute, value: lastPrice.granularity.resolutionMinutes, to: lastPrice.timeUTC)!
             
             // The time of the last price needs to be later or equal than the current time
             if firstPriceTime <= from && to <= lastPriceTime {

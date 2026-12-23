@@ -17,6 +17,7 @@ protocol PowerPriceAPIProtocol {
     init()
     var name: String { get }
     var logoName: String { get }
+    var timeZone: String { get }
     var websiteURL: URL? { get }
     var apiDocumentationURL: URL? { get }
     var supportsHistoricalPrices: Bool { get }

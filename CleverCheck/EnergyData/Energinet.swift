@@ -33,6 +33,7 @@ final class Energinet: PowerPriceAPIProtocol {
     
     var name: String { "Energinet" }
     var logoName: String { "energinet" }
+    var timeZone: String { "Europe/Copenhagen" }
     var websiteURL: URL? { URL(string: "https://www.energidataservice.dk/")! }
     var apiDocumentationURL: URL? { URL(string: "https://www.energidataservice.dk/tso-electricity/api")! }
     var supportsHistoricalPrices: Bool { true }
