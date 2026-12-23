@@ -516,11 +516,12 @@ final class HomeConsumption: Comparable {
             let selectedDuration = timeBoxEnd.timeIntervalSince(timeBoxStart)
             let timePortion = selectedDuration / validDuration
             let totalConsumptionKWh = consumptionKWh * timePortion
-            let nominalBucketDuration = TimeInterval(granularity.resolutionMinutes * 60)
-            
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = prices?.timeZone ?? consumptions?.timeZone ?? .current
+
             var currentDate = timeBoxStart
             while currentDate < timeBoxEnd {
-                let nominalEndDate = currentDate.addingTimeInterval(nominalBucketDuration)
+                guard let nominalEndDate = currentDate.addingPeriod(granularity, calendar: calendar) else { break }
                 let bucketEndDate = min(nominalEndDate, timeBoxEnd)
                 let bucketDuration = bucketEndDate.timeIntervalSince(currentDate)
                 let bucketPortion = bucketDuration / selectedDuration

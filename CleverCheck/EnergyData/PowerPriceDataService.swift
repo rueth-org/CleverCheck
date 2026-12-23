@@ -360,10 +360,13 @@ final class PowerPriceDataService {
         if let firstPrice = sortedPowerPrices.first, let lastPrice = sortedPowerPrices.last {
             let firstPriceTime = firstPrice.timeUTC
             
-            // Stored price timestamps are UTC, so advance the final interval in UTC.
+            // Advance the final interval using the provider calendar so monthly and DST-sensitive
+            // intervals use calendar semantics instead of a fixed minute count.
             var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-            let lastPriceTime = calendar.date(byAdding: .minute, value: lastPrice.granularity.resolutionMinutes, to: lastPrice.timeUTC)!
+            calendar.timeZone = lastPrice.timeZone
+            guard let lastPriceTime = lastPrice.timeUTC.addingPeriod(lastPrice.granularity, calendar: calendar) else {
+                return false
+            }
             
             // The time of the last price needs to be later or equal than the current time
             if firstPriceTime <= from && to <= lastPriceTime {

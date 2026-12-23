@@ -345,10 +345,19 @@ final class ChargingSession: Comparable {
         // Calculate the real cost by multiplying the energy price for each minute with the energy consumed in that minute, and summing up the total cost
         var totalCost: Cost = .init(amount: 0.0)
         var currentTime = startTime
+
+        func intervalEnd(for price: PowerPrice) -> Date? {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = price.timeZone
+            return price.timeUTC.addingPeriod(price.granularity, calendar: calendar)
+        }
         
         while currentTime < endTime {
             // Find the energy price for the current time
-            if let price = energyPrices.first(where: { $0.timeUTC <= currentTime && currentTime < $0.timeUTC.addingTimeInterval(Double($0.granularity.resolutionMinutes) * 60) }) {
+            if let price = energyPrices.first(where: {
+                guard let end = intervalEnd(for: $0) else { return false }
+                return $0.timeUTC <= currentTime && currentTime < end
+            }) {
                 // Add the cost for this minute to the total cost
                 let cost = relatedHomeConsumption.simulateCost(of: energyPerMinute, with: price.pricePerKWh, startTime: currentTime, endTime: currentTime.addingTimeInterval(60))
                     
