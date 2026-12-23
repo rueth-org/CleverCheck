@@ -90,16 +90,16 @@ struct HomeConsumptionEditor: View {
                 // Connect to ElOverblik and get the data from the API
                 HStack {
                     Button("Update consumption") {
-                        Task {
-                            if accessToken == nil || accessToken?.isEmpty == true {
-                                await setAccessToken()
+                        if let savedHomeConsumption = homeConsumption {
+                            // Refresh configured external data without delaying the save or navigation.
+                            Task { @MainActor in
+                                await refreshConsumptions(for: savedHomeConsumption, mergePolicy: .replaceAll)
                             }
-                            await updateConsumptionFromElOverblik()
                         }
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(elOverblikIsConfigured ? .blue : .gray)
-                    .disabled(!elOverblikIsConfigured)
+                    .disabled(!elOverblikIsConfigured || homeConsumption == nil)
                     
                     Spacer()
                     
@@ -361,7 +361,7 @@ struct HomeConsumptionEditor: View {
     @MainActor
     private func refreshExternalData(for homeConsumption: HomeConsumption) async {
         await refreshPrices(for: homeConsumption)
-        await refreshConsumptions(for: homeConsumption)
+        await refreshConsumptions(for: homeConsumption, mergePolicy: .appendIfMissing)
     }
 
     @MainActor
@@ -375,9 +375,9 @@ struct HomeConsumptionEditor: View {
     }
 
     @MainActor
-    private func refreshConsumptions(for homeConsumption: HomeConsumption) async {
+    private func refreshConsumptions(for homeConsumption: HomeConsumption, mergePolicy: HomeConsumption.ConsumptionMergePolicy) async {
         do {
-            try await homeConsumption.refreshConsumptions()
+            try await homeConsumption.refreshConsumptions(mergePolicy: mergePolicy)
             try modelContext.save()
         } catch {
             debugPrint("Failed to update consumptions for '\(homeConsumption.name)': \(error.localizedDescription)")
@@ -388,61 +388,5 @@ struct HomeConsumptionEditor: View {
         navigationPath.removeLast()
         modelContext.delete(homeConsumption)
         try? modelContext.save()
-    }
-    
-    private func setAccessToken() async {
-        guard homeConsumption != nil else {
-            activeAlert = SimpleAlert(type: .error(message: "Please save your changes before connecting to ElOverblik."))
-            showingAlert = true
-            return
-        }
-        
-        guard let elOverblikAPIRefreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount), !elOverblikAPIRefreshToken.isEmpty else {
-            activeAlert = SimpleAlert(type: .error(message: "No ElOverblik refresh token found."))
-            showingAlert = true
-            return
-        }
-
-        do {
-            accessToken = try await ElOverblik.shared.accessToken(refreshToken: elOverblikAPIRefreshToken)
-        } catch {
-            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
-            showingAlert = true
-            return
-        }
-    }
-
-    private func updateConsumptionFromElOverblik() async {
-        guard let homeConsumption else {
-            activeAlert = SimpleAlert(type: .error(message: "Please save your changes before updating consumption."))
-            showingAlert = true
-            return
-        }
-
-        guard let token = accessToken, !token.isEmpty else {
-            activeAlert = SimpleAlert(type: .error(message: "No ElOverblik access token found. Please connect first."))
-            showingAlert = true
-            return
-        }
-        
-        guard let granularity = homeConsumption.consumptions?.granularity else {
-            activeAlert = SimpleAlert(type: .error(message: "No granularity found for this home consumption."))
-            showingAlert = true
-            return
-        }
-        
-        do {
-            try await homeConsumption.updateConsumptions(
-                accessToken: token,
-                granularity: granularity,
-                mergePolicy: .appendIfMissing
-            )
-            
-            // Save
-            try? modelContext.save()
-        } catch {
-            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
-            showingAlert = true
-        }
     }
 }

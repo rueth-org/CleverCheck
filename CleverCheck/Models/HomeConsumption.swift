@@ -453,7 +453,7 @@ final class HomeConsumption: Comparable {
         {
             // Make sure to have the latest prices and consumptions
             try await refreshPrices()
-            try await refreshConsumptions()
+            try await refreshConsumptions(mergePolicy: .appendIfMissing)
             
             guard let consumptions, let prices else { return [:] }
             

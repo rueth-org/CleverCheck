@@ -17,7 +17,7 @@ extension HomeConsumption {
         case appendIfMissing
     }
     
-    func refreshConsumptions() async throws {
+    func refreshConsumptions(mergePolicy: ConsumptionMergePolicy) async throws {
         guard
             self.consumptions != nil,
             let refreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount),
@@ -27,13 +27,9 @@ extension HomeConsumption {
         }
         
         let accessToken = try await ElOverblik.shared.accessToken(refreshToken: refreshToken)
-        guard let granularity = self.consumptions?.granularity else {
-            return
-        }
         try await self.updateConsumptions(
             accessToken: accessToken,
-            granularity: granularity,
-            mergePolicy: .replaceInRange
+            mergePolicy: mergePolicy
         )
     }
 
@@ -43,7 +39,6 @@ extension HomeConsumption {
     ///   - mergePolicy: Merge behavior for existing values.
     func updateConsumptions(
         accessToken: String,
-        granularity: PowerDataGranularity,
         mergePolicy: ConsumptionMergePolicy = .replaceInRange
     ) async throws {
         // Ensure we have a metering point ID to work with.
