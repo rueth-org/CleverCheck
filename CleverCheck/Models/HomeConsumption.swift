@@ -401,7 +401,7 @@ final class HomeConsumption: Comparable {
             
             // Calculate the number of days in this month portion
             let components = calendar.dateComponents([.day], from: monthStartDate, to: monthEndDate)
-            daysPerMonth[monthKey] = (components.day ?? 0) + 1
+            daysPerMonth[monthKey] = components.day ?? 0
             
             // Move to the next month
             currentDate = endOfMonth
