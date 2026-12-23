@@ -50,8 +50,10 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
     
     // The API only supports the current year plus the 5 years before
     var earliestAvailableDate: Date? {
-        let startOfCurrentYear = Calendar.current.date(from: Calendar.current.dateComponents([.year], from: Date()))
-        return Calendar.current.date(byAdding: .year, value: -5, to: startOfCurrentYear!)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: timeZone)!
+        let startOfCurrentYear = calendar.date(from: calendar.dateComponents([.year], from: Date()))
+        return startOfCurrentYear.flatMap { calendar.date(byAdding: .year, value: -5, to: $0) }
     }
     var latestAvailableDate: Date? { nil }
     var requestURL: URL { URL(string: "https://api.eloverblik.dk/customerapi/api")! }

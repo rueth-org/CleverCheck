@@ -37,7 +37,11 @@ final class Energinet: PowerPriceAPIProtocol {
     var websiteURL: URL? { URL(string: "https://www.energidataservice.dk/")! }
     var apiDocumentationURL: URL? { URL(string: "https://www.energidataservice.dk/tso-electricity/api")! }
     var supportsHistoricalPrices: Bool { true }
-    var earliestAvailableDate: Date? { Calendar.current.date(from: DateComponents(year: 2015, month: 10, day: 1)) }
+    var earliestAvailableDate: Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: timeZone)!
+        return calendar.date(from: DateComponents(year: 2015, month: 10, day: 1))
+    }
     var latestAvailableDate: Date? { nil }
     var requestURL: URL { URL(string: "https://api.energidataservice.dk/dataset/DayAheadPrices")! }
     var regions: [String] {
