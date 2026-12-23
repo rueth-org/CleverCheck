@@ -127,26 +127,17 @@ final class PriceElement: Identifiable, Equatable {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         
-        // Get the hour and minute of start time as integer
-        let startHour = calendar.component(.hour, from: startTime)
-        let startMinute = calendar.component(.minute, from: startTime)
-        
-        // Get the hour and minute of end time as integer
-        let endHour = calendar.component(.hour, from: endTime)
-        let endMinute = calendar.component(.minute, from: endTime)
-        
-        // Iterate from start hour and start minute to end hour and end minute and sum up seasonal price for each minute
-        var hour = startHour
-        var minute = startMinute
+        // Iterate through absolute minutes and use local time for the tariff lookup.
+        var currentTime = startTime
         var summedPrice = 0.0
-        while hour < endHour || (hour == endHour && minute < endMinute) {
-            let price = seasonalPrice.getConvertedPrice(hour: hour, minute: minute).amount
-            summedPrice += price
-            minute += 1
-            if minute == 60 {
-                hour += 1
-                minute = 0
+        while currentTime < endTime {
+            let hour = calendar.component(.hour, from: currentTime)
+            let minute = calendar.component(.minute, from: currentTime)
+            summedPrice += seasonalPrice.getConvertedPrice(hour: hour, minute: minute).amount
+            guard let nextTime = calendar.date(byAdding: .minute, value: 1, to: currentTime), nextTime > currentTime else {
+                break
             }
+            currentTime = nextTime
         }
         
         // Calculate the average price
