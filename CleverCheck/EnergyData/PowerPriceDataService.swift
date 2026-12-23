@@ -288,8 +288,17 @@ final class PowerPriceDataService {
         decoder.dateDecodingStrategy = .iso8601
         let powerPriceDBRecords = try decoder.decode(PowerPriceDBRecords.self, from: data)
         
-        // Map PowerPriceDBEntry to PowerPrice
-        let powerPrices = try powerPriceDBRecords.records.map({ try PowerPrice(from: $0) })
+        guard let providerType = findProviderType(named: provider) else {
+            throw EnergyDataError.serviceClassNotFound(provider)
+        }
+        guard let providerTimeZone = TimeZone(identifier: providerType.timeZone) else {
+            throw EnergyDataError.invalidData("Invalid timezone identifier: \(providerType.timeZone)")
+        }
+
+        // Map database entries using the provider timezone, not the device timezone.
+        let powerPrices = try powerPriceDBRecords.records.map {
+            try PowerPrice(from: $0, timeZone: providerTimeZone)
+        }
         
         if checkTimePeriodCoverage(powerPrices, for: region, from: from, to: to) {
             return powerPrices
@@ -523,7 +532,7 @@ extension PowerPriceDataService.PowerPriceDBEntry {
 }
 
 extension PowerPrice {
-    fileprivate init(from dbEntry: PowerPriceDataService.PowerPriceDBEntry) throws {
+    fileprivate init(from dbEntry: PowerPriceDataService.PowerPriceDBEntry, timeZone: TimeZone) throws {
         guard let date = PowerPriceDataService.shared.mysqlDatetimeToDate(dbEntry.timeUTC) else {
             throw PowerPriceDataService.EnergyDataError.cannotDetermineTime(dbEntry.timeUTC)
         }
@@ -533,7 +542,7 @@ extension PowerPrice {
         self.timeUTC = date
         self.granularity = PowerDataGranularity(resolutionMinutes: dbEntry.resolutionMinutes) ?? .hour
         self.pricePerKWh = Cost(amount: dbEntry.priceKwh, currency: dbEntry.currency)
-        self.timeZone = .current
+        self.timeZone = timeZone
     }
 }
 
