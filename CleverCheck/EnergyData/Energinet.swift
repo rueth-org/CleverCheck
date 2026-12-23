@@ -45,6 +45,9 @@ final class Energinet: PowerPriceAPIProtocol {
     
     private static let dateFormatter: DateFormatter = {
         let dateFormatter = DateFormatter()
+        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dateFormatter.calendar = Calendar(identifier: .gregorian)
+        dateFormatter.timeZone = TimeZone(identifier: "Europe/Copenhagen")!
         dateFormatter.dateFormat = "yyyy-MM-dd"
         return dateFormatter
     }()
