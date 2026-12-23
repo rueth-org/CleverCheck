@@ -36,10 +36,28 @@ final class Location: Identifiable {
         }
     }
     
+    struct PowerConsumptionConfiguration: Codable {
+        let meteringPointID: String
+        let granularity: PowerDataGranularity
+        let timeZoneIdentifier: String
+
+        var timeZone: TimeZone {
+            TimeZone(identifier: timeZoneIdentifier) ?? .current
+        }
+
+        init(meteringPointID: String, granularity: PowerDataGranularity, timeZone: TimeZone) {
+            self.meteringPointID = meteringPointID
+            self.granularity = granularity
+            self.timeZoneIdentifier = timeZone.identifier
+        }
+    }
+
     var id: UUID = UUID()
     var name: String = ""
     var powerPriceServiceName: String?
     var powerPriceRegion: String?
+    var powerConsumptionServiceName: String?
+    var powerConsumptionConfiguration: PowerConsumptionConfiguration?
     var isArchived: Bool = false
     
     @Relationship(deleteRule: .nullify, inverse: \HomeConsumption.associatedLocation)

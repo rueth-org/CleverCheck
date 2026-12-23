@@ -31,12 +31,8 @@ struct HomeConsumptionEditor: View {
     @State private var validUntil: Date = Date.now.endOfMonth.addingTimeInterval(-1)
     @State private var consumption: Measurement<UnitEnergy> = .init(value: 0.0, unit: .kilowattHours)
     @State private var consumptionType: HomeConsumption.ConsumptionType = .total
-    @State private var defaultToEnteredConsumption: Bool = true
     @State private var comment: String = ""
     
-    @State private var accessToken: String? = nil
-    @State private var hasSavedRefreshToken: Bool = false
-
     @State private var showingChargingSessionPicker: Bool = false
     @State private var showingRefundedChargingSessionPicker: Bool = false
     @State private var showingConsumptionConfig: Bool = false
@@ -54,8 +50,9 @@ struct HomeConsumptionEditor: View {
         homeConsumption?.consumption.unit.symbol ?? UserSettings.shared.energyUnit.symbol
     }
     
-    private var elOverblikIsConfigured: Bool {
-        hasSavedRefreshToken
+    private var powerConsumptionIsConfigured: Bool {
+        selectedLocation?.powerConsumptionServiceName != nil
+            && selectedLocation?.powerConsumptionConfiguration != nil
     }
     
     var body: some View {
@@ -81,10 +78,6 @@ struct HomeConsumptionEditor: View {
                     .multilineTextAlignment(.trailing)
                 Text(consumption.unit.symbol)
             }
-            VStack {
-                Toggle("Default to entered consumption", isOn: $defaultToEnteredConsumption)
-                Text("If enabled, the entered consumption will be used for calculation if 'Use related consumption' is enabled in the settings and no related consumptions are found.").font(.caption).italic()
-            }
             
             Section(header: Text("Real-time consumption")) {
                 // Connect to ElOverblik and get the data from the API
@@ -98,8 +91,8 @@ struct HomeConsumptionEditor: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(elOverblikIsConfigured ? .blue : .gray)
-                    .disabled(!elOverblikIsConfigured || homeConsumption == nil)
+                    .foregroundStyle(powerConsumptionIsConfigured ? .blue : .gray)
+                    .disabled(!powerConsumptionIsConfigured || homeConsumption == nil)
                     
                     Spacer()
                     
@@ -109,15 +102,13 @@ struct HomeConsumptionEditor: View {
                         Image(systemName: "gearshape.fill")
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(selectedLocation == nil ? .gray : .blue)
+                    .disabled(selectedLocation == nil)
                     .sheet(isPresented: $showingConsumptionConfig) {
-                        if let homeConsumption {
-                            ElOverblikConfigurator(
-                                homeConsumption: homeConsumption,
-                                accessToken: $accessToken
-                            )
+                        if let location = selectedLocation {
+                            PowerConsumptionConfigurator(location: location)
                         } else {
-                            Text("Please save your changes before selecting a charging session.")
+                            Text("Select a location before configuring power consumption.")
                                 .italic()
                                 .padding()
                         }
@@ -127,6 +118,7 @@ struct HomeConsumptionEditor: View {
             
             // Related directly linked charging sessions
             HStack {
+                Text("\(homeConsumption?.chargingSessions?.count ?? 0) related charging sessions")
                 Spacer()
                 if homeConsumption != nil {
                     Button {
@@ -148,6 +140,7 @@ struct HomeConsumptionEditor: View {
             
             // Related charging sessions, where this home consumption is being refunded
             HStack {
+                Text("\(homeConsumption?.refundedChargingSessions?.count ?? 0) related refunded charging sessions")
                 Spacer()
                 if homeConsumption != nil {
                     Button(action: {
@@ -249,7 +242,6 @@ struct HomeConsumptionEditor: View {
             }
         }
         .onAppear {
-            hasSavedRefreshToken = CredentialsStore.read(account: ElOverblik.shared.refreshTokenAccount) != nil
             if let homeConsumption {
                 self.name = homeConsumption.name
                 self.validFrom = homeConsumption.validFrom
@@ -257,7 +249,6 @@ struct HomeConsumptionEditor: View {
                 self.consumption = homeConsumption.consumption
                 self.consumptionType = homeConsumption.consumptionType
                 self.selectedLocation = homeConsumption.associatedLocation
-                self.defaultToEnteredConsumption = homeConsumption.defaultToEnteredConsumption
                 self.comment = homeConsumption.comment
             }
         }
@@ -319,7 +310,6 @@ struct HomeConsumptionEditor: View {
             homeConsumption.consumption = self.consumption
             homeConsumption.consumptionType = self.consumptionType
             homeConsumption.associatedLocation = self.selectedLocation
-            homeConsumption.defaultToEnteredConsumption = self.defaultToEnteredConsumption
             homeConsumption.comment = self.comment
             savedHomeConsumption = homeConsumption
         } else {
@@ -332,7 +322,6 @@ struct HomeConsumptionEditor: View {
                 consumptionType: self.consumptionType
             )
             newHomeConsumption.associatedLocation = self.selectedLocation
-            newHomeConsumption.defaultToEnteredConsumption = self.defaultToEnteredConsumption
             newHomeConsumption.comment = self.comment
             
             modelContext.insert(newHomeConsumption)

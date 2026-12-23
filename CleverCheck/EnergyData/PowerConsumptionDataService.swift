@@ -32,14 +32,17 @@ final class PowerConsumptionDataService {
     let availableProviders: [PowerConsumptionAPIProtocol] = [ElOverblik()]
     
     func consumptions(for homeConsumption: HomeConsumption, from start: Date, to end: Date) async throws -> [PowerConsumption] {
+        guard let location = homeConsumption.associatedLocation else {
+            throw ConsumptionDataError.missingServiceData
+        }
+
         guard
-            let serviceName = homeConsumption.consumptions?.serviceName,
-            let meteringPointID = homeConsumption.consumptions?.meteringPointID,
-            let granularity = homeConsumption.consumptions?.granularity
+            let serviceName = location.powerConsumptionServiceName,
+            let configuration = location.powerConsumptionConfiguration
         else {
             throw ConsumptionDataError.missingServiceData
         }
-        
+
         guard let providerType = findProviderType(named: serviceName) else {
             throw ConsumptionDataError.serviceClassNotFound(serviceName)
         }
@@ -61,8 +64,8 @@ final class PowerConsumptionDataService {
         let result = try await providerInstance.fetchPowerConsumptions(
             from: start,
             to: end,
-            meteringPoint: meteringPointID,
-            requestedGranularity: granularity,
+            meteringPoint: configuration.meteringPointID,
+            requestedGranularity: configuration.granularity,
             accessToken: accessToken
         )
         
@@ -70,6 +73,10 @@ final class PowerConsumptionDataService {
     }
     
     func findProviderType(named name: String) -> PowerConsumptionAPIProtocol.Type? {
+        if let provider = availableProviders.first(where: { $0.name == name || type(of: $0).classString() == name }) {
+            return type(of: provider)
+        }
+
         // Try module-prefixed name first, then bare name
         let candidates: [String]
         if let module = Bundle.main.infoDictionary?["CFBundleName"] as? String {

@@ -104,6 +104,8 @@ public struct DataImporter {
                 location.id = dto.id
                 location.powerPriceServiceName = dto.powerPriceServiceName
                 location.powerPriceRegion = dto.powerPriceRegion
+                location.powerConsumptionServiceName = dto.powerConsumptionServiceName
+                location.powerConsumptionConfiguration = dto.powerConsumptionConfiguration
                 location.isArchived = dto.isArchived
                 modelContext.insert(location)
                 locationsById[dto.id] = location
@@ -217,7 +219,6 @@ public struct DataImporter {
                     comment: dto.comment
                 )
                 home.id = dto.id
-                home.defaultToEnteredConsumption = dto.defaultToEnteredConsumption
                 modelContext.insert(home)
                 homeConsumptionsById[dto.id] = home
                 report.homeConsumptions += 1

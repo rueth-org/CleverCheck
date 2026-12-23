@@ -77,8 +77,6 @@ struct SettingsView: View {
     
     @State private var isEditingVATRate: Bool = false
     @State private var showingCurrencySelector: Bool = false
-    @State private var elOverblikRefreshTokenInput: String = ""
-    @State private var hasSavedElOverblikRefreshToken: Bool = false
     
     var body: some View {
         NavigationStack(path: $navigationPath) {
@@ -113,26 +111,6 @@ struct SettingsView: View {
                     }
                 }
 
-                Section(header: Text("ElOverblik")) {
-                    SecureField("Paste refresh token", text: $elOverblikRefreshTokenInput)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    Button(hasSavedElOverblikRefreshToken ? "Replace token" : "Save token") {
-                        saveElOverblikRefreshToken()
-                    }
-                    .disabled(elOverblikRefreshTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    if hasSavedElOverblikRefreshToken {
-                        Button("Remove token", role: .destructive) {
-                            clearElOverblikRefreshToken()
-                        }
-                        Text("Token saved in iOS Keychain")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                
                 Section(header: Text("Charging")) {
                     VStack {
                         HStack {
@@ -359,53 +337,8 @@ struct SettingsView: View {
         } message: { activeAlert in
             activeAlert.message()
         }
-        .onAppear {
-            loadElOverblikRefreshTokenFromKeychain()
-        }
     }
 
-    private func loadElOverblikRefreshTokenFromKeychain() {
-        if let storedToken = CredentialsStore.read(account: ElOverblik.shared.refreshTokenAccount) {
-            elOverblikRefreshTokenInput = storedToken
-            hasSavedElOverblikRefreshToken = true
-        } else {
-            elOverblikRefreshTokenInput = ""
-            hasSavedElOverblikRefreshToken = false
-        }
-    }
-
-    private func saveElOverblikRefreshToken() {
-        let token = elOverblikRefreshTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else {
-            activeAlert = SimpleAlert(type: .error(message: "Refresh token cannot be empty."))
-            showingAlert = true
-            return
-        }
-
-        do {
-            try CredentialsStore.save(token, account: ElOverblik.shared.refreshTokenAccount)
-            hasSavedElOverblikRefreshToken = true
-            activeAlert = SimpleAlert(type: .success(message: "ElOverblik refresh token saved."))
-            showingAlert = true
-        } catch {
-            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
-            showingAlert = true
-        }
-    }
-
-    private func clearElOverblikRefreshToken() {
-        do {
-            try CredentialsStore.clear(account: ElOverblik.shared.refreshTokenAccount)
-            elOverblikRefreshTokenInput = ""
-            hasSavedElOverblikRefreshToken = false
-            activeAlert = SimpleAlert(type: .success(message: "ElOverblik refresh token removed."))
-            showingAlert = true
-        } catch {
-            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
-            showingAlert = true
-        }
-    }
-    
     private func checkForMissingHomeConsumptions() {
         for session in chargingSessions {
             if session.chargingCostPlan?.planType == .refunded, session.relatedHomeConsumption == nil {

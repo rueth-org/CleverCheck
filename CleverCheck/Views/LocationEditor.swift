@@ -16,6 +16,8 @@ struct LocationEditor: View {
     @State private var name: String = ""
     @State private var powerPriceServiceName: String? = nil
     @State private var powerPriceRegion: String? = nil
+    @State private var powerConsumptionServiceName: String? = nil
+    @State private var showingPowerConsumptionConfig: Bool = false
     @State private var isArchived: Bool = false
     
     @State private var showingAlert: Bool = false
@@ -51,6 +53,22 @@ struct LocationEditor: View {
                     }
                 }
             }
+
+            Picker("Power Consumption Service", selection: $powerConsumptionServiceName) {
+                Text("- none -").tag(nil as String?)
+                ForEach(PowerConsumptionDataService.shared.availableProviders, id: \.name) { service in
+                    Text(service.name).tag(service.name as String?)
+                }
+            }
+
+            if let location, powerConsumptionServiceName != nil {
+                Button("Configure Power Consumption", systemImage: "gearshape.fill") {
+                    showingPowerConsumptionConfig = true
+                }
+                .sheet(isPresented: $showingPowerConsumptionConfig) {
+                    PowerConsumptionConfigurator(location: location)
+                }
+            }
             
             Toggle("Archived", isOn: $isArchived)
                 .padding(.top)
@@ -79,6 +97,7 @@ struct LocationEditor: View {
                 name = location.name
                 powerPriceServiceName = location.powerPriceServiceName
                 powerPriceRegion = location.powerPriceRegion
+                powerConsumptionServiceName = location.powerConsumptionServiceName
                 isArchived = location.isArchived
             }
         }
@@ -108,11 +127,16 @@ struct LocationEditor: View {
                 location.name = name
                 location.powerPriceServiceName = powerPriceServiceName
                 location.powerPriceRegion = powerPriceRegion
+                if location.powerConsumptionServiceName != powerConsumptionServiceName {
+                    location.powerConsumptionConfiguration = nil
+                }
+                location.powerConsumptionServiceName = powerConsumptionServiceName
                 location.isArchived = isArchived
             } else {
                 let newLocation = Location(name: name)
                 newLocation.powerPriceServiceName = powerPriceServiceName
                 newLocation.powerPriceRegion = powerPriceRegion
+                newLocation.powerConsumptionServiceName = powerConsumptionServiceName
                 newLocation.isArchived = isArchived
                 modelContext.insert(newLocation)
             }

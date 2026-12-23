@@ -21,7 +21,24 @@ extension HomeConsumption {
     /// - Parameters:
     ///   - mergePolicy: Merge behavior for existing values.
     func refreshConsumptions(mergePolicy: ConsumptionMergePolicy) async throws {
-        // Ensure we have a metering point ID to work with.
+        guard let location = associatedLocation else {
+            throw PowerConsumptionDataService.ConsumptionDataError.missingServiceData
+        }
+
+        guard let serviceName = location.powerConsumptionServiceName,
+              let configuration = location.powerConsumptionConfiguration else {
+            throw PowerConsumptionDataService.ConsumptionDataError.missingServiceData
+        }
+
+        if consumptions == nil {
+            consumptions = .init(
+                serviceName: serviceName,
+                meteringPointID: configuration.meteringPointID,
+                granularity: configuration.granularity,
+                timeZone: configuration.timeZone,
+                consumptionsKWh: [:]
+            )
+        }
         guard let consumptions else {
             throw PowerConsumptionDataService.ConsumptionDataError.missingServiceData
         }

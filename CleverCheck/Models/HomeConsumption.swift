@@ -230,8 +230,7 @@ final class HomeConsumption: Comparable {
             currency = try container.decode(String.self, forKey: .currency)
             pricesIncludeVAT = try container.decode(Bool.self, forKey: .pricesIncludeVAT)
             granularity = try container.decode(PowerDataGranularity.self, forKey: .granularity)
-            timeZoneIdentifier = try container.decodeIfPresent(String.self, forKey: .timeZoneIdentifier)
-                ?? container.decode(String.self, forKey: .timeZone)
+            timeZoneIdentifier = try container.decodeIfPresent(String.self, forKey: .timeZoneIdentifier) ?? TimeZone.current.identifier
             prices = try container.decodeIfPresent([Date: [CostDTO]].self, forKey: .prices)
         }
 
@@ -353,8 +352,7 @@ final class HomeConsumption: Comparable {
             serviceName = try container.decode(String.self, forKey: .serviceName)
             meteringPointID = try container.decode(String.self, forKey: .meteringPointID)
             granularity = try container.decode(PowerDataGranularity.self, forKey: .granularity)
-            timeZoneIdentifier = try container.decodeIfPresent(String.self, forKey: .timeZoneIdentifier)
-                ?? container.decode(String.self, forKey: .timeZone)
+            timeZoneIdentifier = try container.decodeIfPresent(String.self, forKey: .timeZoneIdentifier) ?? TimeZone.current.identifier
             consumptionsKWh = try container.decode([Date: Double].self, forKey: .consumptionsKWh)
         }
 
@@ -424,7 +422,6 @@ final class HomeConsumption: Comparable {
     var associatedLocation: Location?
     var prices: PowerPrices? = nil
     var consumptions: PowerConsumptions? = nil
-    var defaultToEnteredConsumption: Bool = true
     var comment: String = ""
     
     @Relationship(deleteRule: .cascade, inverse: \PriceElement.homeConsumption)
