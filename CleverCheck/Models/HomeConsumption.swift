@@ -67,6 +67,7 @@ final class HomeConsumption: Comparable {
         let id = UUID()
         let date: Date
         let granularity: PowerDataGranularity
+        let timeZone: TimeZone
         let consumptionKWh: Double
         let cost: [CostDTO]
         let consumptionType: ConsumptionType
@@ -80,7 +81,7 @@ final class HomeConsumption: Comparable {
         }
         
         var displayKey: String {
-            granularity.format(date: date)
+            granularity.format(date: date, timeZone: timeZone)
         }
         
         var groupingKey: String {
@@ -136,12 +137,14 @@ final class HomeConsumption: Comparable {
             return (split: PeriodDTO(
                 date: self.date,
                 granularity: self.granularity,
+                timeZone: self.timeZone,
                 consumptionKWh: consumption.value,
                 cost: splitCostDTOs,
                 consumptionType: splitType
             ), remaining: PeriodDTO(
                 date: self.date,
                 granularity: self.granularity,
+                timeZone: self.timeZone,
                 consumptionKWh: totalConsumption.value - consumption.value,
                 cost: remainingCostDTOs,
                 consumptionType: remainingType
@@ -161,6 +164,7 @@ final class HomeConsumption: Comparable {
             return PeriodDTO(
                 date: self.date,
                 granularity: self.granularity,
+                timeZone: self.timeZone,
                 consumptionKWh: self.consumptionKWh + periodDTO.consumptionKWh,
                 cost: combinedCostDTOs,
                 consumptionType: self.consumptionType
@@ -171,6 +175,7 @@ final class HomeConsumption: Comparable {
             return PeriodDTO(
                 date: self.date,
                 granularity: self.granularity,
+                timeZone: self.timeZone,
                 consumptionKWh: self.consumptionKWh,
                 cost: self.cost,
                 consumptionType: type
@@ -497,6 +502,7 @@ final class HomeConsumption: Comparable {
                 let periodDTO = PeriodDTO(
                     date: currentDate,
                     granularity: granularity,
+                    timeZone: consumptions.timeZone,
                     consumptionKWh: consumption.converted(to: .kilowattHours).value,
                     cost: cost,
                     consumptionType: consumptionType
@@ -548,6 +554,7 @@ final class HomeConsumption: Comparable {
                 let periodDTO = PeriodDTO(
                     date: currentDate,
                     granularity: granularity,
+                    timeZone: prices?.timeZone ?? consumptions?.timeZone ?? .current,
                     consumptionKWh: bucketConsumptionKWh,
                     cost: bucketCost,
                     consumptionType: consumptionType

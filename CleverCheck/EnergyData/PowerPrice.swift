@@ -55,13 +55,13 @@ enum PowerDataGranularity: String, Codable {
         }
     }
     
-    func format(date: Date) -> String {
+    func format(date: Date, timeZone: TimeZone) -> String {
         let style: Date.VerbatimFormatStyle
         switch self {
-        case .month: style = Date.VerbatimFormatStyle(format: "\(month: .twoDigits)", timeZone: .current, calendar: Calendar(identifier: .gregorian))
-        case .day: style = Date.VerbatimFormatStyle(format: "\(day: .twoDigits)", timeZone: .current, calendar: Calendar(identifier: .gregorian))
-        case .hour: style = Date.VerbatimFormatStyle(format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))", timeZone: .current, calendar: Calendar(identifier: .gregorian))
-        case .quarterHour: style = Date.VerbatimFormatStyle(format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)", timeZone: .current, calendar: Calendar(identifier: .gregorian))
+        case .month: style = Date.VerbatimFormatStyle(format: "\(month: .twoDigits)", timeZone: timeZone, calendar: Calendar(identifier: .gregorian))
+        case .day: style = Date.VerbatimFormatStyle(format: "\(day: .twoDigits)", timeZone: timeZone, calendar: Calendar(identifier: .gregorian))
+        case .hour: style = Date.VerbatimFormatStyle(format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))", timeZone: timeZone, calendar: Calendar(identifier: .gregorian))
+        case .quarterHour: style = Date.VerbatimFormatStyle(format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)", timeZone: timeZone, calendar: Calendar(identifier: .gregorian))
         }
         return date.formatted(style)
     }
