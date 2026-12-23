@@ -276,6 +276,7 @@ final class HomeConsumption: Comparable {
         let serviceName: String
         let meteringPointID: String
         let granularity: PowerDataGranularity
+        let timeZone: TimeZone
         var consumptionsKWh: [Date: Double]
         
         var consumptions: [Date: Measurement<UnitEnergy>] {
@@ -298,7 +299,7 @@ final class HomeConsumption: Comparable {
         func consumption(from startDate: Date, to endDate: Date) -> Measurement<UnitEnergy> {
             // Sum up all consumptions between startDate and endDate. If a consumption period is longer than the requested period, we will only take the portion that falls within the requested period.
             var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+            calendar.timeZone = timeZone
             var totalConsumption: Double = 0.0
             for (consumptionStart, consumptionValue) in consumptionsKWh {
                 guard let consumptionEnd = consumptionStart.addingPeriod(granularity, calendar: calendar) else { continue }
@@ -460,9 +461,11 @@ final class HomeConsumption: Comparable {
             guard let consumptions, let prices else { return [:] }
             
             // Iterate through the time box in chunks based on the granularity, and calculate the consumption and cost for each chunk
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = consumptions.timeZone
             var currentDate = timeBoxStart
             while currentDate < timeBoxEnd {
-                guard let nextDate = currentDate.addingPeriod(granularity, calendar: Calendar.current) else { break }
+                guard let nextDate = currentDate.addingPeriod(granularity, calendar: calendar) else { break }
                 let bucketEndDate = min(nextDate, timeBoxEnd)
                 let consumption = consumptions.consumption(from: currentDate, to: bucketEndDate)
                 let costElements = prices.getPrices(for: currentDate)

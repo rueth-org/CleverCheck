@@ -156,6 +156,10 @@ struct ElOverblikConfigurator: View {
             errorMessage = NSLocalizedString("Invalid granularity for the selected metering point: \(meteringPointGranularity)", comment: "")
             return
         }
+        guard let timeZone = TimeZone(identifier: apiClient.timeZone) else {
+            errorMessage = NSLocalizedString("Invalid timezone for the selected metering point: \(apiClient.timeZone)", comment: "")
+            return
+        }
 
         // If consumptions does not exist yet, create a default container. If consumptions already exists, but the metering point ID or granularity has changed, the data might be invalid and we need to replace them with a new one.
         if homeConsumption.consumptions == nil || (homeConsumption.consumptions?.meteringPointID != selectedMeteringPointID && homeConsumption.consumptions?.granularity != granularity) {
@@ -163,6 +167,7 @@ struct ElOverblikConfigurator: View {
                 serviceName: ElOverblik.classString(),
                 meteringPointID: selectedMeteringPointID,
                 granularity: granularity,
+                timeZone: timeZone,
                 consumptionsKWh: [:]
             )
         }

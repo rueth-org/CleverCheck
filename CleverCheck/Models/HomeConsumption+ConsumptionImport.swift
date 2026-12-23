@@ -37,22 +37,13 @@ extension HomeConsumption {
             let expectedDates = consumptionDates(
                 from: validFrom,
                 to: rangeEnd,
+                timeZone: consumptions.timeZone,
                 granularity: consumptions.granularity
             )
             guard let firstMissingDate = expectedDates.first(where: { consumptions.consumptionsKWh[$0] == nil }) else {
                 return
             }
             rangeStart = firstMissingDate
-        }
-
-        // The API requires distinct calendar dates and does not accept end dates in the future.
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Europe/Copenhagen")!
-        guard
-            rangeStart < rangeEnd,
-            !calendar.isDate(rangeStart, inSameDayAs: rangeEnd)
-        else {
-            return
         }
 
         // Query the API only for the selected range.
@@ -71,6 +62,7 @@ extension HomeConsumption {
                 serviceName: consumptions.serviceName,
                 meteringPointID: consumptions.meteringPointID,
                 granularity: consumptions.granularity,
+                timeZone: consumptions.timeZone,
                 consumptionsKWh: normalizedImported
             )
 
@@ -87,6 +79,7 @@ extension HomeConsumption {
                 serviceName: consumptions.serviceName,
                 meteringPointID: consumptions.meteringPointID,
                 granularity: consumptions.granularity,
+                timeZone: consumptions.timeZone,
                 consumptionsKWh: merged
             )
 
@@ -100,6 +93,7 @@ extension HomeConsumption {
                 serviceName: consumptions.serviceName,
                 meteringPointID: consumptions.meteringPointID,
                 granularity: consumptions.granularity,
+                timeZone: consumptions.timeZone,
                 consumptionsKWh: merged
             )
         }
@@ -110,12 +104,13 @@ extension HomeConsumption {
     private func consumptionDates(
         from startDate: Date,
         to endDate: Date,
+        timeZone: TimeZone,
         granularity: PowerDataGranularity
     ) -> [Date] {
         var dates: [Date] = []
         var date = startDate
-        var calendar = Calendar.current
-        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
 
         while date < endDate {
             dates.append(date)
