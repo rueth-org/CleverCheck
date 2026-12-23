@@ -63,7 +63,7 @@ extension HomeConsumption {
             from: rangeStart,
             to: rangeEnd,
             meteringPoint: consumptions.meteringPointID,
-            requestedGranularity: granularity,
+            requestedGranularity: consumptions.granularity,
             accessToken: accessToken
         )
         

@@ -273,8 +273,8 @@ final class HomeConsumption: Comparable {
     }
     
     struct PowerConsumptions: Codable {
-        var meteringPointID: String
-        var granularity: PowerDataGranularity
+        let meteringPointID: String
+        let granularity: PowerDataGranularity
         var consumptionsKWh: [Date: Double]
         
         var consumptions: [Date: Measurement<UnitEnergy>] {

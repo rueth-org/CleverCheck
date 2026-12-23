@@ -157,16 +157,13 @@ struct ElOverblikConfigurator: View {
             return
         }
 
-        // If consumptions does not exist yet, create a default container.
-        if homeConsumption.consumptions == nil {
+        // If consumptions does not exist yet, create a default container. If consumptions already exists, but the metering point ID or granularity has changed, the data might be invalid and we need to replace them with a new one.
+        if homeConsumption.consumptions == nil || (homeConsumption.consumptions?.meteringPointID != selectedMeteringPointID && homeConsumption.consumptions?.granularity != granularity) {
             homeConsumption.consumptions = HomeConsumption.PowerConsumptions(
                 meteringPointID: selectedMeteringPointID,
                 granularity: granularity,
                 consumptionsKWh: [:]
             )
-        } else {
-            homeConsumption.consumptions?.meteringPointID = selectedMeteringPointID
-            homeConsumption.consumptions?.granularity = granularity
         }
 
         do {

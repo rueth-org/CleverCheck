@@ -277,7 +277,15 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
         return decoded.result
     }
 
-    // Dates are calendar dates in Denmark; `to` is exclusive.
+    
+    /// Retrieves the power consumptions for the specified metering point and time range at the granularity supported by the metering point. The returned consumptions are in local time (Copenhagen) and must be converted to UTC for storage.
+    /// - Parameters:
+    ///   - from: The start date of the time range.
+    ///   - to: The end date of the time range.
+    ///   - meteringPoint: The metering point identifier.
+    ///   - requestedGranularity: The requested granularity (quarter-hour, hour, day, month). It needs to match the granularity supported by the metering point.
+    ///   - accessToken: The access token for authentication.
+    /// - Returns: An array of PowerConsumption objects.
     func fetchPowerConsumptions(
         from: Date,
         to: Date?,
