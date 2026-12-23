@@ -200,8 +200,49 @@ final class HomeConsumption: Comparable {
         let currency: String
         let pricesIncludeVAT: Bool
         let granularity: PowerDataGranularity
-        let timeZone: TimeZone
+        let timeZoneIdentifier: String
         var prices: [Date: [CostDTO]]? // Dates are expected as UTC
+
+        var timeZone: TimeZone {
+            TimeZone(identifier: timeZoneIdentifier) ?? .current
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case currency, pricesIncludeVAT, granularity, timeZone, timeZoneIdentifier, prices
+        }
+
+        init(
+            currency: String,
+            pricesIncludeVAT: Bool,
+            granularity: PowerDataGranularity,
+            timeZone: TimeZone,
+            prices: [Date: [CostDTO]]?
+        ) {
+            self.currency = currency
+            self.pricesIncludeVAT = pricesIncludeVAT
+            self.granularity = granularity
+            self.timeZoneIdentifier = timeZone.identifier
+            self.prices = prices
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            currency = try container.decode(String.self, forKey: .currency)
+            pricesIncludeVAT = try container.decode(Bool.self, forKey: .pricesIncludeVAT)
+            granularity = try container.decode(PowerDataGranularity.self, forKey: .granularity)
+            timeZoneIdentifier = try container.decodeIfPresent(String.self, forKey: .timeZoneIdentifier)
+                ?? container.decode(String.self, forKey: .timeZone)
+            prices = try container.decodeIfPresent([Date: [CostDTO]].self, forKey: .prices)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(currency, forKey: .currency)
+            try container.encode(pricesIncludeVAT, forKey: .pricesIncludeVAT)
+            try container.encode(granularity, forKey: .granularity)
+            try container.encode(timeZoneIdentifier, forKey: .timeZone)
+            try container.encodeIfPresent(prices, forKey: .prices)
+        }
         
         func getPrices(for dateUTC: Date) -> [CostDTO] {
             guard
@@ -282,8 +323,49 @@ final class HomeConsumption: Comparable {
         let serviceName: String
         let meteringPointID: String
         let granularity: PowerDataGranularity
-        let timeZone: TimeZone
+        let timeZoneIdentifier: String
         var consumptionsKWh: [Date: Double]
+
+        var timeZone: TimeZone {
+            TimeZone(identifier: timeZoneIdentifier) ?? .current
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case serviceName, meteringPointID, granularity, timeZone, timeZoneIdentifier, consumptionsKWh
+        }
+
+        init(
+            serviceName: String,
+            meteringPointID: String,
+            granularity: PowerDataGranularity,
+            timeZone: TimeZone,
+            consumptionsKWh: [Date: Double]
+        ) {
+            self.serviceName = serviceName
+            self.meteringPointID = meteringPointID
+            self.granularity = granularity
+            self.timeZoneIdentifier = timeZone.identifier
+            self.consumptionsKWh = consumptionsKWh
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            serviceName = try container.decode(String.self, forKey: .serviceName)
+            meteringPointID = try container.decode(String.self, forKey: .meteringPointID)
+            granularity = try container.decode(PowerDataGranularity.self, forKey: .granularity)
+            timeZoneIdentifier = try container.decodeIfPresent(String.self, forKey: .timeZoneIdentifier)
+                ?? container.decode(String.self, forKey: .timeZone)
+            consumptionsKWh = try container.decode([Date: Double].self, forKey: .consumptionsKWh)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(serviceName, forKey: .serviceName)
+            try container.encode(meteringPointID, forKey: .meteringPointID)
+            try container.encode(granularity, forKey: .granularity)
+            try container.encode(timeZoneIdentifier, forKey: .timeZone)
+            try container.encode(consumptionsKWh, forKey: .consumptionsKWh)
+        }
         
         var consumptions: [Date: Measurement<UnitEnergy>] {
             consumptionsKWh.mapValues { Measurement<UnitEnergy>(value: $0, unit: .kilowattHours) }

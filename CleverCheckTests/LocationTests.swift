@@ -90,24 +90,21 @@ struct LocationTests {
         // Call the model aggregation directly. The chart view derives these values from Location.Data.
         Location.invalidateCache()
         UserSettings.shared.disableCache = true
-        UserSettings.shared.useCalculatedValues = false
-        UserSettings.shared.useRelatedConsumptions = false
-        let allData = await location.data(
+        UserSettings.shared.valueSource = .invoice
+        let allData = try await location.data(
             in: timeBox,
-            useRelatedConsumption: false,
-            valueSource: UserSettings.shared.useCalculatedValues ? .calculated : .invoice,
             modelContext: modelContainer.mainContext
         )
         let selectedMonth = UserSettings.shared.groupingDateFormatter.string(from: selectedDate)
         let data = allData.filter { $0.groupingKey == selectedMonth }
 
         func aggregate(_ type: HomeConsumption.ConsumptionType) -> (consumption: Measurement<UnitEnergy>, cost: Cost) {
-            let matchingData = data.filter { $0.dataType == type }
+            let matchingData = data.filter { $0.consumptionType == type }
             let consumption = matchingData.reduce(into: Measurement(value: 0, unit: UserSettings.shared.energyUnit)) {
                 $0 = $0 + $1.consumption
             }
             let cost = matchingData.reduce(into: Cost(amount: 0, currency: UserSettings.shared.currencyIdentifier)) {
-                $0 += $1.cost
+                $0 += $1.totalCost
             }
             return (consumption, cost)
         }
