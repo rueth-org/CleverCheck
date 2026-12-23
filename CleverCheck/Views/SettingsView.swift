@@ -365,7 +365,7 @@ struct SettingsView: View {
     }
 
     private func loadElOverblikRefreshTokenFromKeychain() {
-        if let storedToken = CredentialsStore.read(account: userSettings.elOverblikRefreshTokenAccount) {
+        if let storedToken = CredentialsStore.read(account: ElOverblik.shared.refreshTokenAccount) {
             elOverblikRefreshTokenInput = storedToken
             hasSavedElOverblikRefreshToken = true
         } else {
@@ -383,7 +383,7 @@ struct SettingsView: View {
         }
 
         do {
-            try CredentialsStore.save(token, account: userSettings.elOverblikRefreshTokenAccount)
+            try CredentialsStore.save(token, account: ElOverblik.shared.refreshTokenAccount)
             hasSavedElOverblikRefreshToken = true
             activeAlert = SimpleAlert(type: .success(message: "ElOverblik refresh token saved."))
             showingAlert = true
@@ -395,7 +395,7 @@ struct SettingsView: View {
 
     private func clearElOverblikRefreshToken() {
         do {
-            try CredentialsStore.clear(account: userSettings.elOverblikRefreshTokenAccount)
+            try CredentialsStore.clear(account: ElOverblik.shared.refreshTokenAccount)
             elOverblikRefreshTokenInput = ""
             hasSavedElOverblikRefreshToken = false
             activeAlert = SimpleAlert(type: .success(message: "ElOverblik refresh token removed."))

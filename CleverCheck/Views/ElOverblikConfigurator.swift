@@ -75,7 +75,7 @@ struct ElOverblikConfigurator: View {
             }
         }
         .onAppear {
-            hasSavedRefreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount) != nil
+            hasSavedRefreshToken = CredentialsStore.read(account: ElOverblik.shared.refreshTokenAccount) != nil
             selectedMeteringPointID = homeConsumption.consumptions?.meteringPointID
 
             // Auto-load metering points when we already have both:
@@ -98,7 +98,7 @@ struct ElOverblikConfigurator: View {
         errorMessage = nil
         successMessage = nil
 
-        guard let refresh = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount), !refresh.isEmpty else {
+        guard let refresh = CredentialsStore.read(account: ElOverblik.shared.refreshTokenAccount), !refresh.isEmpty else {
             errorMessage = NSLocalizedString("Set your ElOverblik refresh token in Settings first.", comment: "")
             return
         }
@@ -160,6 +160,7 @@ struct ElOverblikConfigurator: View {
         // If consumptions does not exist yet, create a default container. If consumptions already exists, but the metering point ID or granularity has changed, the data might be invalid and we need to replace them with a new one.
         if homeConsumption.consumptions == nil || (homeConsumption.consumptions?.meteringPointID != selectedMeteringPointID && homeConsumption.consumptions?.granularity != granularity) {
             homeConsumption.consumptions = HomeConsumption.PowerConsumptions(
+                serviceName: ElOverblik.classString(),
                 meteringPointID: selectedMeteringPointID,
                 granularity: granularity,
                 consumptionsKWh: [:]

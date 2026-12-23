@@ -28,7 +28,7 @@ struct HomeConsumptionEditor: View {
     
     @State private var name: String = ""
     @State private var validFrom: Date = Date.now.startOfMonth
-    @State private var validUntil: Date = Date.now.endOfMonth
+    @State private var validUntil: Date = Date.now.endOfMonth.addingTimeInterval(-1)
     @State private var consumption: Measurement<UnitEnergy> = .init(value: 0.0, unit: .kilowattHours)
     @State private var consumptionType: HomeConsumption.ConsumptionType = .total
     @State private var defaultToEnteredConsumption: Bool = true
@@ -249,11 +249,11 @@ struct HomeConsumptionEditor: View {
             }
         }
         .onAppear {
-            hasSavedRefreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount) != nil
+            hasSavedRefreshToken = CredentialsStore.read(account: ElOverblik.shared.refreshTokenAccount) != nil
             if let homeConsumption {
                 self.name = homeConsumption.name
                 self.validFrom = homeConsumption.validFrom
-                self.validUntil = homeConsumption.validUntil
+                self.validUntil = homeConsumption.validUntil.addingTimeInterval(-1)
                 self.consumption = homeConsumption.consumption
                 self.consumptionType = homeConsumption.consumptionType
                 self.selectedLocation = homeConsumption.associatedLocation

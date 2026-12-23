@@ -15,7 +15,7 @@ struct HomeConsumptionsList: View {
     
     private var groupedByMonths: [Date: [HomeConsumption]] {
         Dictionary(grouping: homeConsumptions) { consumption in
-            let components = Calendar.current.dateComponents([.year, .month], from: consumption.validUntil)
+            let components = Calendar.current.dateComponents([.year, .month], from: consumption.validUntil.addingTimeInterval(-1))
             return Calendar.current.date(from: components)!
         }
     }
@@ -39,7 +39,7 @@ struct HomeConsumptionsList: View {
                                     Text("\(homeConsumption.name) (\(homeConsumption.consumptionType.description))")
                                         
                                     //Display validFrom - validUntil in short format
-                                    Text("\(homeConsumption.validFrom, format: UserSettings.shared.displayDateFormat) - \(homeConsumption.validUntil, format: UserSettings.shared.displayDateFormat)")
+                                    Text("\(homeConsumption.validFrom, format: UserSettings.shared.displayDateFormat) - \(homeConsumption.validUntil.addingTimeInterval(-1), format: UserSettings.shared.displayDateFormat)")
                                     .font(.subheadline)
                                     .foregroundColor(.secondary)
                                 }
@@ -79,7 +79,7 @@ struct HomeConsumptionsList: View {
                 let start = timePeriod.start
                 let end = timePeriod.end
                 predicate = #Predicate<HomeConsumption> { homeConsumption in
-                    homeConsumption.associatedLocation?.persistentModelID == id && start <= homeConsumption.validUntil && homeConsumption.validUntil <= end
+                    homeConsumption.associatedLocation?.persistentModelID == id && start < homeConsumption.validUntil && homeConsumption.validUntil <= end
                 }
             } else {
                 predicate = #Predicate<HomeConsumption> { homeConsumption in

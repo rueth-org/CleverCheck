@@ -41,16 +41,6 @@ extension PowerDataGranularity {
 }
 
 final class ElOverblik: PowerConsumptionAPIProtocol {
-    enum APIError: Error {
-        case endDateMissing
-        case emptyRefreshToken
-        case missingAccessToken
-        case invalidResponse
-        case httpStatus(Int)
-        case decodingFailed
-        case missingMeteringPointID
-    }
-
     static let currentDataModelVersion: String = "1"
     var name: String { "ElOverblik" }
     var websiteURL: URL? { URL(string: "https://www.eloverblik.dk/")! }
@@ -64,6 +54,7 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
     }
     var latestAvailableDate: Date? { nil }
     var requestURL: URL { URL(string: "https://api.eloverblik.dk/customerapi/api")! }
+    var refreshTokenAccount: String { "ElOverblikRefreshToken" }
     
     static let shared = ElOverblik()
     init() {}
@@ -246,17 +237,17 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
         let (data, response) = try await URLSession.shared.data(for: request)
 
         guard let http = response as? HTTPURLResponse else {
-            throw APIError.invalidResponse
+            throw PowerConsumptionDataService.ConsumptionDataError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw APIError.httpStatus(http.statusCode)
+            throw PowerConsumptionDataService.ConsumptionDataError.httpStatus(http.statusCode)
         }
         return data
     }
 
     func accessToken(refreshToken: String) async throws -> String {
         let token = refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { throw APIError.emptyRefreshToken }
+        guard !token.isEmpty else { throw PowerConsumptionDataService.ConsumptionDataError.emptyRefreshToken }
 
         var request = URLRequest(url: URL(string: "\(requestURL)/Token")!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -293,8 +284,8 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
         requestedGranularity: PowerDataGranularity,
         accessToken: String?
     ) async throws -> [PowerConsumption] {
-        guard let to else { throw APIError.endDateMissing }
-        guard let accessToken else { throw APIError.missingAccessToken }
+        guard let to else { throw PowerConsumptionDataService.ConsumptionDataError.endDateMissing }
+        guard let accessToken else { throw PowerConsumptionDataService.ConsumptionDataError.missingAccessToken }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -303,7 +294,7 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
 
         let fromString = formatter.string(from: from)
         let toString = formatter.string(from: to)
-        guard fromString < toString else { throw APIError.invalidResponse }
+        guard fromString < toString else { throw PowerConsumptionDataService.ConsumptionDataError.invalidResponse }
 
         let url = URL(string: "\(requestURL)/MeterData/GetTimeSeries/\(fromString)/\(toString)/\(requestedGranularity.elOverblikAggregation)")!
         var request = URLRequest(url: url)
@@ -317,7 +308,7 @@ final class ElOverblik: PowerConsumptionAPIProtocol {
         let data = try await send(request)
         let decoded = try JSONDecoder().decode(TimeSeriesResponseDTO.self, from: data)
         guard let marketDocument = decoded.result.first?.marketDocument else {
-            throw APIError.decodingFailed
+            throw PowerConsumptionDataService.ConsumptionDataError.decodingFailed
         }
         
         // Create an array of PowerConsumption

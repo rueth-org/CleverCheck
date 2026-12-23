@@ -40,7 +40,7 @@ struct HomeConsumptionsView: View {
         // Filter home consumptions for the selected location (if any) and time box
         let consumptionsToUpdate = homeConsumptions.filter { consumption in
             (selectedLocation == nil || consumption.associatedLocation == selectedLocation) &&
-            consumption.validUntil >= start && consumption.validFrom <= end
+            consumption.validUntil > start && consumption.validFrom <= end
         }
         
         return consumptionsToUpdate

@@ -195,13 +195,13 @@ final class HomeConsumption: Comparable {
         let currency: String
         let pricesIncludeVAT: Bool
         let granularity: PowerDataGranularity
-        var prices: [Date: [CostDTO]]?
+        var prices: [Date: [CostDTO]]? // Dates are expected as UTC
         
-        func getPrices(for date: Date) -> [CostDTO] {
+        func getPrices(for dateUTC: Date) -> [CostDTO] {
             guard
                 let prices,
                 let latestDate = prices.keys
-                    .filter({ $0 <= date })
+                    .filter({ $0 <= dateUTC })
                     .max(),
                 let latestPrices = prices[latestDate]
             else {
@@ -211,10 +211,10 @@ final class HomeConsumption: Comparable {
             return latestPrices.map { priceConsideringVAT(for: $0) }
         }
         
-        func getPrices(from: Date, to: Date) -> [Date: [CostDTO]] {
+        func getPrices(from startUTC: Date, to endUTC: Date) -> [Date: [CostDTO]] {
             guard let prices else { return [:] }
             let sortedDates = Set(prices.keys).sorted()
-            let filteredDates = sortedDates.filter { $0 >= from && $0 <= to }
+            let filteredDates = sortedDates.filter { $0 >= startUTC && $0 <= endUTC }
             var result = [Date: [CostDTO]]()
             for date in filteredDates {
                 if let pricesForDate = prices[date] {
@@ -227,13 +227,13 @@ final class HomeConsumption: Comparable {
         mutating func updatePrices(
             _ priceBlocks: [Date: [CostDTO]],
             resolutionMinutes: Int,
-            homeConsumptionValidFrom: Date,
-            homeConsumptionValidTo: Date,
-            from: Date? = nil,
-            to: Date? = nil
+            homeConsumptionValidFromUTC: Date,
+            homeConsumptionValidToUTC: Date,
+            from startUTC: Date? = nil,
+            to endUTC: Date? = nil
         ) async throws {
-            let rangeStart = from ?? homeConsumptionValidFrom
-            let rangeEnd = to ?? homeConsumptionValidTo
+            let rangeStart = startUTC ?? homeConsumptionValidFromUTC
+            let rangeEnd = endUTC ?? homeConsumptionValidToUTC
 
             var prices = prices ?? [:]
             prices = prices.filter { $0.key < rangeStart || $0.key > rangeEnd }
@@ -273,6 +273,7 @@ final class HomeConsumption: Comparable {
     }
     
     struct PowerConsumptions: Codable {
+        let serviceName: String
         let meteringPointID: String
         let granularity: PowerDataGranularity
         var consumptionsKWh: [Date: Double]
@@ -380,7 +381,7 @@ final class HomeConsumption: Comparable {
         // Determine the number of days for each of the covered months, and store them in a dictionary
         var daysPerMonth: [String: Int] = [:]
         var currentDate = validFrom
-        while currentDate <= validUntil {
+        while currentDate < validUntil {
             let monthKey = UserSettings.shared.groupingDateFormatter.string(from: currentDate)
             
             // Determine the start of the month and next month
@@ -393,7 +394,7 @@ final class HomeConsumption: Comparable {
             let monthStartDate = currentDate > startOfMonth ? currentDate : startOfMonth
             
             // Determine if validUntil is earlier than the last day of the month
-            let monthEndDate = validUntil < endOfMonth ? validUntil : endOfMonth.addingTimeInterval(-1)
+            let monthEndDate = validUntil <= endOfMonth ? validUntil : endOfMonth
             
             // Calculate the number of days in this month portion
             let components = calendar.dateComponents([.day], from: monthStartDate, to: monthEndDate)
@@ -409,7 +410,7 @@ final class HomeConsumption: Comparable {
     private var numberOfDays: Int {
         let calendar = Calendar.current
         let startDate = calendar.startOfDay(for: validFrom)
-        let endDate = calendar.startOfDay(for: validUntil)
+        let endDate = calendar.startOfDay(for: validUntil.addingTimeInterval(-1))
         let components = calendar.dateComponents([.day], from: startDate, to: endDate)
         return (components.day ?? 0) + 1
     }
@@ -614,7 +615,7 @@ final class HomeConsumption: Comparable {
     func possibleChargingSessions(ignoreConsumptionType: Bool, modelContext: ModelContext, showRefundedSessions: Bool) -> [ChargingSession]? {
         if let chargingSessions = try? modelContext.fetch(FetchDescriptor<ChargingSession>(
             predicate: #Predicate { session in
-                validFrom <= session.endTime && session.endTime <= validUntil
+                validFrom <= session.endTime && session.endTime < validUntil
             }
         )) {
             if chargingSessions.isEmpty {
