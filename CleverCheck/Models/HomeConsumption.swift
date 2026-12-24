@@ -545,40 +545,39 @@ final class HomeConsumption: Comparable {
         let refundedChargingData = dataFromRelatedRefundedChargingSessions(granularity: granularity)
         
         var result = [PeriodDTO]()
-        if
-            calculateData,
-            consumptions != nil,
-            associatedLocation != nil
-        {
-            // Make sure to have the latest prices and consumptions
-            try await refreshPrices()
-            try await refreshConsumptions(mergePolicy: .appendIfMissing)
-            
-            guard let consumptions, let prices else { return [] }
-            
-            // Iterate through the time box in chunks based on the granularity, and calculate the consumption and cost for each chunk
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = consumptions.timeZone
-            var currentDate = timeBoxStart
-            while currentDate < timeBoxEnd {
-                guard let nextDate = currentDate.addingPeriod(granularity, calendar: calendar) else { break }
-                let bucketEndDate = min(nextDate, timeBoxEnd)
-                let consumption = consumptions.consumption(from: currentDate, to: bucketEndDate)
-                let costElements = prices.getPrices(for: currentDate)
+        if calculateData {
+            // We only include values in the result if we have the underlying data to calculate them. If we don't have the underlying data, we will return an empty array.
+            if consumptions != nil, associatedLocation != nil {
+                // Make sure to have the latest prices and consumptions
+                try await refreshPrices()
+                try await refreshConsumptions(mergePolicy: .appendIfMissing)
                 
-                // Split the consumption and cost elements into the appropriate buckets
-                let split = split(
-                    currentDate,
-                    consumptions.timeZone,
-                    consumption,
-                    relatedChargingData?[currentDate]?.energy,
-                    refundedChargingData?[currentDate]?.energy,
-                    costElements
-                )
-                result.append(contentsOf: split)
+                guard let consumptions, let prices else { return [] }
                 
-                // Move on
-                currentDate = nextDate
+                // Iterate through the time box in chunks based on the granularity, and calculate the consumption and cost for each chunk
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = consumptions.timeZone
+                var currentDate = timeBoxStart
+                while currentDate < timeBoxEnd {
+                    guard let nextDate = currentDate.addingPeriod(granularity, calendar: calendar) else { break }
+                    let bucketEndDate = min(nextDate, timeBoxEnd)
+                    let consumption = consumptions.consumption(from: currentDate, to: bucketEndDate)
+                    let costElements = prices.getPrices(for: currentDate)
+                    
+                    // Split the consumption and cost elements into the appropriate buckets
+                    let split = split(
+                        currentDate,
+                        consumptions.timeZone,
+                        consumption,
+                        relatedChargingData?[currentDate]?.energy,
+                        refundedChargingData?[currentDate]?.energy,
+                        costElements
+                    )
+                    result.append(contentsOf: split)
+                    
+                    // Move on
+                    currentDate = nextDate
+                }
             }
         } else {
             // In the invoice, we only have total values across the entire period from validFrom to validUntil, so we split them across the buckets within the given timeBox.
@@ -600,7 +599,7 @@ final class HomeConsumption: Comparable {
                 var bucketCost = [CostDTO]()
                 if let priceElements {
                     for priceElement in priceElements {
-                        let cost = priceElement.getConvertedCost()
+                        let cost = priceElement.getConvertedCost() // We are in invoice mode, so we take the cost as is, without any further calculations
                         let valueRaw: Double
                         switch priceElement.type {
                         case .daily:
