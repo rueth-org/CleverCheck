@@ -32,19 +32,12 @@ extension HomeConsumption {
             return [:]
         }
         
-        let includedPriceElements = priceElements.filter { $0.excludeFromSimulation == false }
-        let priceElementsOnce = includedPriceElements.filter {
-            if case .once = $0.type { return true } else { return false }
-        }
-        let priceElementsDaily = includedPriceElements.filter {
-            if case .daily = $0.type { return true } else { return false }
-        }
-        let priceElementsSpecific = includedPriceElements.filter {
-            if case .byConsumption(_) = $0.type { return true } else { return false }
-        }
-
-        let energyDataService = PowerPriceDataService.shared
-        let energyPrices = try await energyDataService.dayAheadPrices(for: location, from: startTime, to: endTime)
+        let includedPriceElements = priceElements.filter { !$0.excludeFromSimulation }
+        let energyPrices = try await PowerPriceDataService.shared.dayAheadPrices(
+            for: location,
+            from: startTime,
+            to: endTime
+        )
 
         guard let granularity = PowerDataGranularity(resolutionMinutes: resolutionMinutes) else {
             throw PowerPriceDataService.EnergyDataError.invalidData("Unsupported price resolution: \(resolutionMinutes) minutes")
@@ -59,68 +52,61 @@ extension HomeConsumption {
                 break
             }
             let intervalSeconds = nextTime.timeIntervalSince(currentTime)
-            var entries = [CostDTO]()
 
-            let proportion = intervalSeconds / totalDuration
-            for priceElement in priceElementsOnce {
-                entries.append(CostDTO(
+            func costDTO(for priceElement: PriceElement, multiplier: Double = 1) -> CostDTO {
+                let cost = priceElement.getConvertedCost(
+                    startTime: currentTime,
+                    endTime: nextTime,
+                    timeZone: prices.timeZone
+                ).value
+                let amount = cost.converted(to: prices.currency)?.amount ?? cost.amount
+                return CostDTO(
                     label: priceElement.label,
-                    valueRaw: priceElement.getConvertedCost().value.amount * proportion,
+                    valueRaw: amount * multiplier,
                     currency: prices.currency,
                     type: priceElement.type,
                     excludeFromSimulation: priceElement.excludeFromSimulation
-                ))
+                )
+            }
+
+            let proportion = intervalSeconds / totalDuration
+            let onceEntries = includedPriceElements.compactMap { priceElement -> CostDTO? in
+                guard case .once = priceElement.type else { return nil }
+                return costDTO(for: priceElement, multiplier: proportion)
             }
 
             let dayStart = calendar.startOfDay(for: currentTime)
             guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { break }
             let dailyProportion = intervalSeconds / dayEnd.timeIntervalSince(dayStart)
-            for priceElement in priceElementsDaily {
-                entries.append(CostDTO(
-                    label: priceElement.label,
-                    valueRaw: priceElement.getConvertedCost().value.amount * dailyProportion,
-                    currency: prices.currency,
-                    type: priceElement.type,
-                    excludeFromSimulation: priceElement.excludeFromSimulation
-                ))
+            let dailyEntries = includedPriceElements.compactMap { priceElement -> CostDTO? in
+                guard case .daily = priceElement.type else { return nil }
+                return costDTO(for: priceElement, multiplier: dailyProportion)
             }
+            var entries = onceEntries + dailyEntries
 
-            if let price = energyPrices.first(where: {
+            guard let price = energyPrices.first(where: {
                 var priceCalendar = Calendar(identifier: .gregorian)
                 priceCalendar.timeZone = $0.timeZone
                 guard let priceEnd = $0.timeUTC.addingPeriod($0.granularity, calendar: priceCalendar) else {
                     return false
                 }
                 return $0.timeUTC <= currentTime && currentTime < priceEnd
-            }) {
-                entries.append(CostDTO(
-                    label: NSLocalizedString("Power Price", comment: ""),
-                    valueRaw: price.pricePerKWh.converted(to: prices.currency)?.amount ?? price.pricePerKWh.amount,
-                    currency: prices.currency,
-                    type: .byConsumption(energyUnitSymbol: "kWh"),
-                    excludeFromSimulation: false
-                ))
-            } else {
-                // If there is no energy price for this time, we skip it
+            }) else {
                 currentTime = nextTime
                 continue
             }
 
-            let tempEndTime = nextTime
-            for priceElement in priceElementsSpecific {
-                let seasonalCost = priceElement.getConvertedCost(
-                    startTime: currentTime,
-                    endTime: tempEndTime,
-                    timeZone: prices.timeZone
-                ).value
-                entries.append(CostDTO(
-                    label: priceElement.label,
-                    valueRaw: seasonalCost.converted(to: prices.currency)?.amount ?? seasonalCost.amount,
-                    currency: prices.currency,
-                    type: priceElement.type,
-                    excludeFromSimulation: priceElement.excludeFromSimulation
-                ))
-            }
+            entries.append(CostDTO(
+                label: NSLocalizedString("Power Price", comment: ""),
+                valueRaw: price.pricePerKWh.converted(to: prices.currency)?.amount ?? price.pricePerKWh.amount,
+                currency: prices.currency,
+                type: .byConsumption(energyUnitSymbol: "kWh"),
+                excludeFromSimulation: false
+            ))
+            entries.append(contentsOf: includedPriceElements.compactMap { priceElement in
+                guard case .byConsumption = priceElement.type else { return nil }
+                return costDTO(for: priceElement)
+            })
 
             result[currentTime] = entries
             currentTime = nextTime
