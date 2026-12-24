@@ -27,6 +27,9 @@ struct HomeViewChart: View {
     @Binding var showingAlert: Bool
     @Binding var activeAlert: SimpleAlert?
     
+    // Observe UserSettings singleton so UI updates when preferredCurrencies change
+    @ObservedObject private var userSettings = UserSettings.shared
+    
     @State private var showHomeData: Bool = true
     @State private var showChargingData: Bool = true
     @State private var showChargingRefundedData: Bool = true
@@ -36,10 +39,7 @@ struct HomeViewChart: View {
     private var filteredHomeData: [PeriodData] {
         // Build a set of allowed types according to the five filter flags.
         var allowedTypes = Set<HomeConsumption.ConsumptionType>()
-        if showHomeData {
-            allowedTypes.insert(.total)
-            allowedTypes.insert(.home)
-        }
+        if showHomeData { allowedTypes.insert(.home) }
         if showChargingData { allowedTypes.insert(.charging) }
         if showChargingRefundedData { allowedTypes.insert(.chargingRefunded) }
         if showRefundingOtherPlanData { allowedTypes.insert(.refundingOtherPlan) }
@@ -109,23 +109,33 @@ struct HomeViewChart: View {
     }
 
     private var invoiceFilterSheet: some View {
-        ChartFiltersSheet<Text>(toggles: {
-            let presentTypes = Set(data.map { $0.consumptionType })
-            var toggles = [Toggle<Text>]()
-            if presentTypes.contains(.home) {
-                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.home.rawValue, comment: ""), isOn: $showHomeData))
+        VStack {
+            Picker("Data source", selection: $userSettings.valueSource) {
+                ForEach(HomeConsumption.ValueSource.allCases, id: \.self) { source in
+                    Text(source.description).tag(source)
+                }
             }
-            if presentTypes.contains(.charging) {
-                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.charging.rawValue, comment: ""), isOn: $showChargingData))
-            }
-            if presentTypes.contains(.chargingRefunded) {
-                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.chargingRefunded.rawValue, comment: ""), isOn: $showChargingRefundedData))
-            }
-            if presentTypes.contains(.refundingOtherPlan) {
-                toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.refundingOtherPlan.rawValue, comment: ""), isOn: $showRefundingOtherPlanData))
-            }
-            return toggles
-        }())
+            .pickerStyle(.segmented)
+            .padding()
+            
+            ChartFiltersSheet<Text>(toggles: {
+                let presentTypes = Set(data.map { $0.consumptionType })
+                var toggles = [Toggle<Text>]()
+                if presentTypes.contains(.home) {
+                    toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.home.rawValue, comment: ""), isOn: $showHomeData))
+                }
+                if presentTypes.contains(.charging) {
+                    toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.charging.rawValue, comment: ""), isOn: $showChargingData))
+                }
+                if presentTypes.contains(.chargingRefunded) {
+                    toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.chargingRefunded.rawValue, comment: ""), isOn: $showChargingRefundedData))
+                }
+                if presentTypes.contains(.refundingOtherPlan) {
+                    toggles.append(Toggle(NSLocalizedString(HomeConsumption.ConsumptionType.refundingOtherPlan.rawValue, comment: ""), isOn: $showRefundingOtherPlanData))
+                }
+                return toggles
+            }())
+        }
     }
     
     fileprivate func readTappedPosition(_ proxy: ChartProxy, aggregatedSums: [(timeKey: String, sum: Double)], data: [PeriodData]) -> GeometryReader<some View> {
