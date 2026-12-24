@@ -30,37 +30,6 @@ struct DateConsistencyTests {
         #expect(components.day == 28)
     }
 
-    @Test("Price ranges exclude the exclusive end")
-    func priceRangeIsHalfOpen() async throws {
-        let start = Date(timeIntervalSince1970: 0)
-        let end = start.addingTimeInterval(3600)
-        let price = HomeConsumption.CostDTO(
-            label: "price",
-            valueRaw: 1,
-            currency: "EUR",
-            type: .byConsumption(energyUnitSymbol: "kWh"),
-            excludeFromSimulation: false
-        )
-        var prices = HomeConsumption.PowerPrices(
-            currency: "EUR",
-            pricesIncludeVAT: true,
-            granularity: .hour,
-            timeZone: utc,
-            prices: [start: [price], end: [price]]
-        )
-
-        let selected = prices.getPrices(from: start, to: end)
-        #expect(Array(selected.keys) == [start])
-
-        try await prices.updatePrices(
-            [start: [price]],
-            resolutionMinutes: 60,
-            homeConsumptionValidFromUTC: start,
-            homeConsumptionValidToUTC: end
-        )
-        #expect(prices.prices?[end] == [price])
-    }
-
     @Test("Daily consumption spans a Copenhagen DST transition as one civil day")
     func dailyConsumptionUsesCalendarDay() throws {
         var calendar = Calendar(identifier: .gregorian)
@@ -104,7 +73,7 @@ struct DateConsistencyTests {
         let timeBox = TimeBox(selectedDate: start, selectedResolution: .yearly, allowedResolutions: [.yearly]) { _ in }
         let modelContainer = try TestHelpers.makeModelContainer()
 
-        let data = try await home.data(in: timeBox, modelContext: modelContainer.mainContext)
+        let data = try await home.data(in: timeBox)
         let keys = data.keys.sorted()
 
         #expect(keys == [start, try #require(calendar.date(from: DateComponents(year: 2026, month: 2, day: 1)))])

@@ -184,22 +184,9 @@ final class HomeConsumption: Comparable {
                 return []
             }
 
-            return latestPrices
+            return latestPrices.map { priceConsideringVAT(for: $0) }
         }
         
-        func getPrices(from startUTC: Date, to endUTC: Date) -> [Date: [CostDTO]] {
-            guard let prices else { return [:] }
-            let sortedDates = Set(prices.keys).sorted()
-            let filteredDates = sortedDates.filter { $0 >= startUTC && $0 < endUTC }
-            var result = [Date: [CostDTO]]()
-            for date in filteredDates {
-                if let pricesForDate = prices[date] {
-                    result[date] = pricesForDate
-                }
-            }
-            return result
-        }
-
         func getPriceBlocks(from startUTC: Date, to endUTC: Date) -> [(start: Date, end: Date, sourceStart: Date, sourceEnd: Date, prices: [CostDTO])] {
             guard let prices, startUTC < endUTC else { return [] }
 
@@ -224,14 +211,13 @@ final class HomeConsumption: Comparable {
                     end: blockEnd,
                     sourceStart: date,
                     sourceEnd: sourceEnd,
-                    prices: priceBlock
+                    prices: priceBlock.map { priceConsideringVAT(for: $0) }
                 )
             }
         }
 
         mutating func updatePrices(
             _ priceBlocks: [Date: [CostDTO]],
-            resolutionMinutes: Int,
             homeConsumptionValidFromUTC: Date,
             homeConsumptionValidToUTC: Date,
             from startUTC: Date? = nil,
@@ -244,7 +230,7 @@ final class HomeConsumption: Comparable {
             prices = prices.filter { $0.key < rangeStart || $0.key >= rangeEnd }
             
             for (timestamp, priceBlock) in priceBlocks {
-                prices[timestamp] = priceBlock.map { priceConsideringVAT(for: $0) }
+                prices[timestamp] = priceBlock
             }
             self.prices = prices
         }

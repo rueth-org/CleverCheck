@@ -143,7 +143,6 @@ extension HomeConsumption {
         )
         try await prices.updatePrices(
             updatedPriceBlocks,
-            resolutionMinutes: serviceType.granularity.resolutionMinutes,
             homeConsumptionValidFromUTC: validFrom,
             homeConsumptionValidToUTC: validUntil
         )
