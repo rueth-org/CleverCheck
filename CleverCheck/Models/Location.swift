@@ -106,39 +106,16 @@ final class Location: Identifiable {
 
         var dataPerPeriod: [PeriodDTO] = []
         
-        // Get the refunded sessions related to this location in the given time period
-        let refundedChargingPerPeriod = await refundedChargingPerPeriod(in: timeBox, modelContext: modelContext)
-
         for homeConsumption in homeConsumptions {
-            let data = try await homeConsumption.data(in: timeBox, modelContext: modelContext)
-            for (date, periodData) in data {
-                if
-                    periodData.consumptionType == .total,
-                    let refundedConsumption = refundedChargingPerPeriod[date]?.consumption,
-                    let split = periodData.split(
-                        for: refundedConsumption,
-                        splitType: .chargingRefunded,
-                        remainingType: .home,
-                        fixedCostInRemaining: true
-                    )
-                {
-                    dataPerPeriod.append(split.remaining)
-                    dataPerPeriod.append(split.split)
-                    continue
-                }
-
-                let type: HomeConsumption.ConsumptionType = periodData.consumptionType == .total
-                    ? .home
-                    : periodData.consumptionType
-                dataPerPeriod.append(periodData.changeTo(type: type))
-            }
+            let data = try await homeConsumption.data(in: timeBox)
+            dataPerPeriod.append(contentsOf: data)
         }
 
         return dataPerPeriod
     }
     
     @MainActor
-    private func refundedChargingPerPeriod(in timeBox: TimeBox, modelContext: ModelContext) async -> [Date: (consumption: Measurement<UnitEnergy>, cost: Cost)] {
+    private func refundedChargingPerPeriod(in timeBox: TimeBox, modelContext: ModelContext) -> [Date: (consumption: Measurement<UnitEnergy>, cost: Cost)] {
         guard let granularity = timeBox.selectedResolution.powerDataGranularity else { return [:] }
         
         // Load all charging cost plans
@@ -167,7 +144,7 @@ final class Location: Identifiable {
         // Get the aggregated data per session and sum them up per period. We use the granularity to determine the grouping key for each session.
         var periodData: [Date: (consumption: Measurement<UnitEnergy>, cost: Cost)] = [:]
         for session in relatedSessionsInRange {
-            let sessionData = await session.aggregatedData(period: granularity)
+            let sessionData = session.aggregatedData(period: granularity)
             
             // Add to periodData
             for (periodKey, data) in sessionData {

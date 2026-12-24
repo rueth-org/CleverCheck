@@ -69,7 +69,7 @@ final class HomeConsumption: Comparable {
         let granularity: PowerDataGranularity
         let timeZone: TimeZone
         let consumptionKWh: Double
-        let cost: [CostDTO]
+        let costElements: [CostDTO]
         let consumptionType: ConsumptionType
         
         var legendLabel: String {
@@ -92,94 +92,22 @@ final class HomeConsumption: Comparable {
             Measurement(value: consumptionKWh, unit: .kilowattHours)
         }
         
-        var totalCost: Cost {
-            cost.reduce(.zero) { $0 + $1.value }
-        }
-        
-        func split(
-            for consumption: Measurement<UnitEnergy>,
-            splitType: ConsumptionType,
-            remainingType: ConsumptionType,
-            fixedCostInRemaining: Bool
-        ) -> (split: PeriodDTO, remaining: PeriodDTO)? {
-            let totalConsumption = self.consumption
-            guard totalConsumption.value > 0, consumption <= totalConsumption else { return nil }
-            
-            let splitRatio = consumption.value / totalConsumption.value
-            var splitCostDTOs = [CostDTO]()
-            var remainingCostDTOs = [CostDTO]()
-            for costDTO in cost {
-                switch costDTO.type {
+        var cost: [(label: String, value: Cost)] {
+            costElements.map {
+                switch $0.type {
                 case .daily, .once:
-                    // Daily and one-time cost need to either be paid by split or remaining part
-                    if fixedCostInRemaining {
-                        remainingCostDTOs.append(costDTO)
-                    } else {
-                        splitCostDTOs.append(costDTO)
-                    }
+                    return ($0.label, $0.value)
                 case .byConsumption(_):
-                    splitCostDTOs.append(CostDTO(
-                        label: costDTO.label,
-                        valueRaw: costDTO.valueRaw * splitRatio,
-                        currency: costDTO.currency,
-                        type: costDTO.type,
-                        excludeFromSimulation: costDTO.excludeFromSimulation
-                    ))
-                    remainingCostDTOs.append(CostDTO(
-                        label: costDTO.label,
-                        valueRaw: costDTO.valueRaw * (1 - splitRatio),
-                        currency: costDTO.currency,
-                        type: costDTO.type,
-                        excludeFromSimulation: costDTO.excludeFromSimulation
-                    ))
+                    return ($0.label, Cost(amount: $0.value.amount * consumptionKWh, currency: $0.value.currency))
                 }
             }
-            return (split: PeriodDTO(
-                date: self.date,
-                granularity: self.granularity,
-                timeZone: self.timeZone,
-                consumptionKWh: consumption.value,
-                cost: splitCostDTOs,
-                consumptionType: splitType
-            ), remaining: PeriodDTO(
-                date: self.date,
-                granularity: self.granularity,
-                timeZone: self.timeZone,
-                consumptionKWh: totalConsumption.value - consumption.value,
-                cost: remainingCostDTOs,
-                consumptionType: remainingType
-            ))
         }
         
-        func add(periodDTO: PeriodDTO) -> PeriodDTO {
-            // If a CostDTO has the same label, we add their values, otherwise we keep them separate
-            var combinedCostDTOs = self.cost
-            for newCostDTO in periodDTO.cost {
-                if let index = combinedCostDTOs.firstIndex(where: { $0.label == newCostDTO.label }) {
-                    combinedCostDTOs[index].valueRaw += newCostDTO.valueRaw
-                } else {
-                    combinedCostDTOs.append(newCostDTO)
-                }
+        var totalCost: Cost {
+            cost.reduce(Cost(amount: 0.0, currency: UserSettings.shared.currencyIdentifier)) { partialResult, costElement in
+                let (_, value) = costElement
+                return partialResult + value
             }
-            return PeriodDTO(
-                date: self.date,
-                granularity: self.granularity,
-                timeZone: self.timeZone,
-                consumptionKWh: self.consumptionKWh + periodDTO.consumptionKWh,
-                cost: combinedCostDTOs,
-                consumptionType: self.consumptionType
-            )
-        }
-        
-        func changeTo(type: ConsumptionType) -> PeriodDTO {
-            return PeriodDTO(
-                date: self.date,
-                granularity: self.granularity,
-                timeZone: self.timeZone,
-                consumptionKWh: self.consumptionKWh,
-                cost: self.cost,
-                consumptionType: type
-            )
         }
         
         static func < (lhs: PeriodDTO, rhs: PeriodDTO) -> Bool {
@@ -539,14 +467,84 @@ final class HomeConsumption: Comparable {
     // MARK: - Overall Data Calculations
     //
     
-    func data(in timeBox: TimeBox, modelContext: ModelContext) async throws -> [Date: PeriodDTO] {
-        guard let granularity = await timeBox.selectedResolution.powerDataGranularity else { return [:] }
+    func data(in timeBox: TimeBox) async throws -> [PeriodDTO] {
+        guard let granularity = await timeBox.selectedResolution.powerDataGranularity else { return [] }
         let timeBoxStart = await max(timeBox.timePeriod?.start ?? validFrom, validFrom)
         let timeBoxEnd = await min(timeBox.timePeriod?.end ?? validUntil, validUntil)
         
-        guard validUntil > validFrom, timeBoxEnd > timeBoxStart else { return [:] }
+        guard validUntil > validFrom, timeBoxEnd > timeBoxStart else { return [] }
         
-        var result = [Date: PeriodDTO]()
+        func split(
+            _ date: Date,
+            _ timeZone: TimeZone,
+            _ consumption: Measurement<UnitEnergy>,
+            _ charging: Measurement<UnitEnergy>?,
+            _ refundedCharging: Measurement<UnitEnergy>?,
+            _ costElements: [CostDTO]
+        ) -> [PeriodDTO] {
+            let variableCostElements = costElements.filter { $0.type == .byConsumption(energyUnitSymbol: consumption.unit.symbol) }
+            var result = [PeriodDTO]()
+            var homeConsumptionValue = consumption
+            if consumptionType == .total {
+                if let charging {
+                    // We subtract the charging consumption from the home consumption
+                    homeConsumptionValue = homeConsumptionValue - charging
+                    
+                    // We only take over the variable elements multiplied by the charging consumption
+                    result.append(PeriodDTO(
+                        date: date,
+                        granularity: granularity,
+                        timeZone: timeZone,
+                        consumptionKWh: charging.converted(to: .kilowattHours).value,
+                        costElements: variableCostElements,
+                        consumptionType: .charging
+                    ))
+                }
+                
+                if let refundedCharging {
+                    // We subtract the refunded charging consumption from the home consumption
+                    homeConsumptionValue = homeConsumptionValue - refundedCharging
+                    
+                    // We only take over the variable elements multiplied by the refunded charging consumption
+                    result.append(PeriodDTO(
+                        date: date,
+                        granularity: granularity,
+                        timeZone: timeZone,
+                        consumptionKWh: refundedCharging.converted(to: .kilowattHours).value,
+                        costElements: variableCostElements,
+                        consumptionType: .chargingRefunded
+                    ))
+                }
+                
+                // Home consumption is the total minus charging and refunded charging
+                result.append(PeriodDTO(
+                    date: date,
+                    granularity: granularity,
+                    timeZone: timeZone,
+                    consumptionKWh: homeConsumptionValue.converted(to: .kilowattHours).value,
+                    costElements: costElements,
+                    consumptionType: .home
+                ))
+            } else {
+                // For non-total consumption types, we just return the consumption and cost as is
+                result.append(PeriodDTO(
+                    date: date,
+                    granularity: granularity,
+                    timeZone: timeZone,
+                    consumptionKWh: consumption.converted(to: .kilowattHours).value,
+                    costElements: costElements,
+                    consumptionType: consumptionType
+                ))
+            }
+            
+            return result
+        }
+        
+        // Get the related and refunded charging data
+        let relatedChargingData = dataFromRelatedChargingSessions(granularity: granularity)
+        let refundedChargingData = dataFromRelatedRefundedChargingSessions(granularity: granularity)
+        
+        var result = [PeriodDTO]()
         if
             calculateData,
             consumptions != nil,
@@ -556,7 +554,7 @@ final class HomeConsumption: Comparable {
             try await refreshPrices()
             try await refreshConsumptions(mergePolicy: .appendIfMissing)
             
-            guard let consumptions, let prices else { return [:] }
+            guard let consumptions, let prices else { return [] }
             
             // Iterate through the time box in chunks based on the granularity, and calculate the consumption and cost for each chunk
             var calendar = Calendar(identifier: .gregorian)
@@ -568,32 +566,18 @@ final class HomeConsumption: Comparable {
                 let consumption = consumptions.consumption(from: currentDate, to: bucketEndDate)
                 let costElements = prices.getPrices(for: currentDate)
                 
-                // We take over the fixed cost 1:1 and add the variable with the consumption
-                var cost = [CostDTO]()
-                for costElement in costElements {
-                    switch costElement.type {
-                    case .daily, .once:
-                        cost.append(costElement)
-                    case .byConsumption(_):
-                        cost.append(CostDTO(
-                            label: costElement.label,
-                            valueRaw: costElement.valueRaw * consumption.value,
-                            currency: costElement.currency,
-                            type: costElement.type,
-                            excludeFromSimulation: costElement.excludeFromSimulation
-                        ))
-                    }
-                }
-                
-                let periodDTO = PeriodDTO(
-                    date: currentDate,
-                    granularity: granularity,
-                    timeZone: consumptions.timeZone,
-                    consumptionKWh: consumption.converted(to: .kilowattHours).value,
-                    cost: cost,
-                    consumptionType: consumptionType
+                // Split the consumption and cost elements into the appropriate buckets
+                let split = split(
+                    currentDate,
+                    consumptions.timeZone,
+                    consumption,
+                    relatedChargingData?[currentDate]?.energy,
+                    refundedChargingData?[currentDate]?.energy,
+                    costElements
                 )
-                result[currentDate] = periodDTO
+                result.append(contentsOf: split)
+                
+                // Move on
                 currentDate = nextDate
             }
         } else {
@@ -626,7 +610,7 @@ final class HomeConsumption: Comparable {
                             let totalCostInTimePortion = cost.value.amount * timePortion
                             valueRaw = totalCostInTimePortion * bucketPortion
                         case .byConsumption(_):
-                            valueRaw = cost.value.amount * bucketConsumptionKWh
+                            valueRaw = cost.value.amount
                         }
                         bucketCost.append(CostDTO(
                             label: priceElement.label,
@@ -638,15 +622,17 @@ final class HomeConsumption: Comparable {
                     }
                 }
                 
-                let periodDTO = PeriodDTO(
-                    date: currentDate,
-                    granularity: granularity,
-                    timeZone: prices?.timeZone ?? consumptions?.timeZone ?? .current,
-                    consumptionKWh: bucketConsumptionKWh,
-                    cost: bucketCost,
-                    consumptionType: consumptionType
+                let split = split(
+                    currentDate,
+                    consumptions?.timeZone ?? .current,
+                    Measurement<UnitEnergy>(value: bucketConsumptionKWh, unit: .kilowattHours),
+                    relatedChargingData?[currentDate]?.energy,
+                    refundedChargingData?[currentDate]?.energy,
+                    bucketCost
                 )
-                result[currentDate] = periodDTO
+                result.append(contentsOf: split)
+                
+                // Move on
                 currentDate = bucketEndDate
             }
         }
@@ -657,28 +643,28 @@ final class HomeConsumption: Comparable {
     // MARK: - Aggregated Data from Related Charging Sessions
     //
     
-    func dataFromRelatedChargingSessions(granularity: PowerDataGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
+    func dataFromRelatedChargingSessions(granularity: PowerDataGranularity?) -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
         if let chargingSessions, !chargingSessions.isEmpty {
-            return await getSessionData(chargingSessions, granularity)
+            return getSessionData(chargingSessions, granularity)
         } else {
             return nil
         }
     }
     
-    func dataFromRelatedRefundedChargingSessions(granularity: PowerDataGranularity?, modelContext: ModelContext) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
+    func dataFromRelatedRefundedChargingSessions(granularity: PowerDataGranularity?) -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
         if let refundedChargingSessions, !refundedChargingSessions.isEmpty {
-            return await getSessionData(refundedChargingSessions, granularity)
+            return getSessionData(refundedChargingSessions, granularity)
         } else {
             return nil
         }
     }
     
-    private func getSessionData(_ chargingSessions: [ChargingSession], _ granularity: PowerDataGranularity?) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
+    private func getSessionData(_ chargingSessions: [ChargingSession], _ granularity: PowerDataGranularity?) -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
         // Aggregate the data from related charging sessions based on the specified granularity
         var aggregatedData: [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]
         aggregatedData = [:]
         for session in chargingSessions {
-            let sessionData = await session.aggregatedData(period: granularity)
+            let sessionData = session.aggregatedData(period: granularity)
             for (date, data) in sessionData {
                 if let existingData = aggregatedData[date] {
                     aggregatedData[date] = (energy: existingData.energy + data.energy, cost: existingData.cost + data.cost)

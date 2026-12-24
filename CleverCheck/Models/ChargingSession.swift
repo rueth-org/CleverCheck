@@ -155,7 +155,7 @@ final class ChargingSession: Comparable {
     ///   - period: The granularity of the time buckets for aggregation (e.g., minute, quarter, hour, day, month). If nil, the method returns the total energy and cost for the entire charging session, with the month start of the end time as the key.
     ///   - modelContext: The model context used for any necessary calculations or data fetching.
     /// - Returns: A dictionary mapping each bucket's start time to the corresponding energy consumed and cost incurred during that bucket, or the total energy and cost for the entire charging session, if start time cannot be determined or period is nil.
-    func aggregatedData(period: PowerDataGranularity?) async -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] {
+    func aggregatedData(period: PowerDataGranularity?) -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] {
         var aggregatedData: [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] = [:]
         
         // Resolve the cost used for all buckets once. We only care about direct cost and disregard estimated cost.
