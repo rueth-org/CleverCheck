@@ -61,6 +61,15 @@ final class HomeConsumption: Comparable {
                 currency = newValue.currency
             }
         }
+        
+        func costKWh(for consumptionKWh: Double) -> (label: String, value: Cost) {
+            switch type {
+            case .daily, .once:
+                return (label, value)
+            case .byConsumption(_):
+                return (label, Cost(amount: value.amount * consumptionKWh, currency: value.currency))
+            }
+        }
     }
     
     struct PeriodDTO: Identifiable, Comparable, GraphItem {
@@ -93,14 +102,7 @@ final class HomeConsumption: Comparable {
         }
         
         var cost: [(label: String, value: Cost)] {
-            costElements.map {
-                switch $0.type {
-                case .daily, .once:
-                    return ($0.label, $0.value)
-                case .byConsumption(_):
-                    return ($0.label, Cost(amount: $0.value.amount * consumptionKWh, currency: $0.value.currency))
-                }
-            }
+            costElements.map { $0.costKWh(for: consumptionKWh) }
         }
         
         var totalCost: Cost {
@@ -182,7 +184,7 @@ final class HomeConsumption: Comparable {
                 return []
             }
 
-            return latestPrices.map { priceConsideringVAT(for: $0) }
+            return latestPrices
         }
         
         func getPrices(from startUTC: Date, to endUTC: Date) -> [Date: [CostDTO]] {
@@ -192,10 +194,39 @@ final class HomeConsumption: Comparable {
             var result = [Date: [CostDTO]]()
             for date in filteredDates {
                 if let pricesForDate = prices[date] {
-                    result[date] = pricesForDate.map { priceConsideringVAT(for: $0) }
+                    result[date] = pricesForDate
                 }
             }
             return result
+        }
+
+        func getPriceBlocks(from startUTC: Date, to endUTC: Date) -> [(start: Date, end: Date, sourceStart: Date, sourceEnd: Date, prices: [CostDTO])] {
+            guard let prices, startUTC < endUTC else { return [] }
+
+            let sortedDates = prices.keys.sorted()
+            guard let firstDate = sortedDates.last(where: { $0 <= startUTC }) else { return [] }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+
+            var dates = [firstDate]
+            dates.append(contentsOf: sortedDates.filter { $0 > startUTC && $0 < endUTC })
+
+            return dates.enumerated().compactMap { index, date in
+                guard let priceBlock = prices[date] else { return nil }
+                let sourceEnd = index + 1 < dates.count
+                    ? dates[index + 1]
+                    : (date.addingPeriod(granularity, calendar: calendar) ?? endUTC)
+                let blockStart = max(date, startUTC)
+                let blockEnd = min(sourceEnd, endUTC)
+                guard blockStart < blockEnd, date < sourceEnd else { return nil }
+                return (
+                    start: blockStart,
+                    end: blockEnd,
+                    sourceStart: date,
+                    sourceEnd: sourceEnd,
+                    prices: priceBlock
+                )
+            }
         }
 
         mutating func updatePrices(
@@ -223,7 +254,7 @@ final class HomeConsumption: Comparable {
             if includingVAT && !self.pricesIncludeVAT {
                 return CostDTO(
                     label: price.label,
-                    valueRaw: price.valueRaw * UserSettings.shared.vatRate,
+                    valueRaw: price.valueRaw * (1 + UserSettings.shared.vatRate),
                     currency: price.currency,
                     type: price.type,
                     excludeFromSimulation: price.excludeFromSimulation
@@ -231,7 +262,7 @@ final class HomeConsumption: Comparable {
             } else if !includingVAT && self.pricesIncludeVAT {
                 return CostDTO(
                     label: price.label,
-                    valueRaw: price.valueRaw / UserSettings.shared.vatRate,
+                    valueRaw: price.valueRaw / (1 + UserSettings.shared.vatRate),
                     currency: price.currency,
                     type: price.type,
                     excludeFromSimulation: price.excludeFromSimulation
@@ -554,17 +585,106 @@ final class HomeConsumption: Comparable {
                 
                 guard let consumptions, let prices else { return [] }
                 
-                // Iterate through the time box in chunks based on the granularity, and calculate the consumption and cost for each chunk
+                struct CostKey: Hashable {
+                    let label: String
+                    let currency: String
+                    let type: PriceElement.PriceElementType
+                    let excludeFromSimulation: Bool
+                }
+
+                func aggregatedCostElements(from startDate: Date, to endDate: Date) -> [CostDTO] {
+                    let bucketConsumption = consumptions.consumption(from: startDate, to: endDate).converted(to: .kilowattHours).value
+                    let priceBlocks = prices.getPriceBlocks(from: startDate, to: endDate)
+                    guard !priceBlocks.isEmpty else { return [] }
+
+                    var fixedAmounts = [CostKey: Double]()
+                    var variableAmounts = [CostKey: Double]()
+                    var templates = [CostKey: CostDTO]()
+                    var order = [CostKey]()
+                    var calendar = Calendar(identifier: .gregorian)
+                    calendar.timeZone = consumptions.timeZone
+                    let consumptionSegments = consumptions.consumptionsKWh.keys.sorted().compactMap { start -> (start: Date, end: Date, value: Double)? in
+                        guard let value = consumptions.consumptionsKWh[start],
+                              let end = start.addingPeriod(consumptions.granularity, calendar: calendar),
+                              start < end else {
+                            return nil
+                        }
+                        return (start, end, value)
+                    }
+                    var segmentIndex = 0
+
+                    func consumptionValue(from startDate: Date, to endDate: Date) -> Double {
+                        while segmentIndex < consumptionSegments.count && consumptionSegments[segmentIndex].end <= startDate {
+                            segmentIndex += 1
+                        }
+
+                        var index = segmentIndex
+                        var total = 0.0
+                        while index < consumptionSegments.count {
+                            let segment = consumptionSegments[index]
+                            guard segment.start < endDate else { break }
+                            let overlapStart = max(startDate, segment.start)
+                            let overlapEnd = min(endDate, segment.end)
+                            if overlapStart < overlapEnd {
+                                let fraction = overlapEnd.timeIntervalSince(overlapStart) / segment.end.timeIntervalSince(segment.start)
+                                total += segment.value * fraction
+                            }
+                            if segment.end <= endDate {
+                                segmentIndex = index + 1
+                            }
+                            index += 1
+                        }
+                        return total
+                    }
+
+                    for block in priceBlocks {
+                        let sourceDuration = block.sourceEnd.timeIntervalSince(block.sourceStart)
+                        let blockDuration = block.end.timeIntervalSince(block.start)
+                        guard sourceDuration > 0, blockDuration > 0 else { continue }
+                        let blockConsumption = consumptionValue(from: block.start, to: block.end)
+                        let timeFraction = blockDuration / sourceDuration
+
+                        for price in block.prices {
+                            let key = CostKey(
+                                label: price.label,
+                                currency: price.currency,
+                                type: price.type,
+                                excludeFromSimulation: price.excludeFromSimulation
+                            )
+                            if templates[key] == nil {
+                                templates[key] = price
+                                order.append(key)
+                            }
+                            switch price.type {
+                            case .once, .daily:
+                                fixedAmounts[key, default: 0] += price.value.amount * timeFraction
+                            case .byConsumption:
+                                variableAmounts[key, default: 0] += price.value.amount * blockConsumption
+                            }
+                        }
+                    }
+
+                    return order.compactMap { key in
+                        guard var price = templates[key] else { return nil }
+                        switch key.type {
+                        case .once, .daily:
+                            price.valueRaw = fixedAmounts[key, default: 0]
+                        case .byConsumption:
+                            price.valueRaw = bucketConsumption > 0 ? variableAmounts[key, default: 0] / bucketConsumption : 0
+                        }
+                        return price
+                    }
+                }
+
                 var calendar = Calendar(identifier: .gregorian)
                 calendar.timeZone = consumptions.timeZone
                 var currentDate = timeBoxStart
                 while currentDate < timeBoxEnd {
-                    guard let nextDate = currentDate.addingPeriod(granularity, calendar: calendar) else { break }
+                    guard let nextDate = currentDate.addingPeriod(granularity, calendar: calendar), nextDate > currentDate else { break }
                     let bucketEndDate = min(nextDate, timeBoxEnd)
                     let consumption = consumptions.consumption(from: currentDate, to: bucketEndDate)
-                    let costElements = prices.getPrices(for: currentDate)
-                    
-                    // Split the consumption and cost elements into the appropriate buckets
+                    let costElements = aggregatedCostElements(from: currentDate, to: bucketEndDate)
+
                     let split = split(
                         currentDate,
                         consumptions.timeZone,
@@ -574,9 +694,7 @@ final class HomeConsumption: Comparable {
                         costElements
                     )
                     result.append(contentsOf: split)
-                    
-                    // Move on
-                    currentDate = nextDate
+                    currentDate = bucketEndDate
                 }
             }
         } else {
