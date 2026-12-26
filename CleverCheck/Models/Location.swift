@@ -77,14 +77,20 @@ final class Location: Identifiable {
     func homeConsumptions(in timeBox: TimeBox?) -> [HomeConsumption] {
         guard let associatedHomeConsumptions else { return [] }
         if let timeBox {
-            return associatedHomeConsumptions.filter { timeBox.contains($0.validUntil) }.sorted(by: { $0.validUntil < $1.validUntil})
+            guard let timePeriod = timeBox.timePeriod else {
+                return associatedHomeConsumptions.sorted(by: { $0.validUntil < $1.validUntil })
+            }
+
+            return associatedHomeConsumptions
+                .filter { $0.validFrom < timePeriod.end && $0.validUntil > timePeriod.start }
+                .sorted(by: { $0.validUntil < $1.validUntil })
         } else {
-            return associatedHomeConsumptions.sorted(by: { $0.validUntil < $1.validUntil})
+            return associatedHomeConsumptions.sorted(by: { $0.validUntil < $1.validUntil })
         }
     }
     
     @MainActor
-    func data(in timeBox: TimeBox, modelContext: ModelContext) async throws -> [HomeConsumption.PeriodDTO] {
+    func data(in timeBox: TimeBox) async throws -> [HomeConsumption.PeriodDTO] {
         guard let granularity = timeBox.selectedResolution.powerDataGranularity else { return [] }
         typealias PeriodDTO = HomeConsumption.PeriodDTO
         
@@ -112,51 +118,6 @@ final class Location: Identifiable {
         }
 
         return dataPerPeriod
-    }
-    
-    @MainActor
-    private func refundedChargingPerPeriod(in timeBox: TimeBox, modelContext: ModelContext) -> [Date: (consumption: Measurement<UnitEnergy>, cost: Cost)] {
-        guard let granularity = timeBox.selectedResolution.powerDataGranularity else { return [:] }
-        
-        // Load all charging cost plans
-        let request = FetchDescriptor<ChargingCostPlan>(predicate: #Predicate<ChargingCostPlan> { _ in true })
-        var allPlans: [ChargingCostPlan]
-        do {
-            allPlans = try modelContext.fetch(request)
-        } catch {
-            return [:]
-        }
-        
-        // Filter by plans of type .refunded
-        let refundedPlans = allPlans.filter { $0.planType == .refunded }
-        
-        // Get all plans, the chargers of which are related to the location
-        let allRelatedPlans = refundedPlans.filter { plan in
-            plan.charger?.location == self
-        }
-        
-        guard !allRelatedPlans.isEmpty else { return [:] }
-        
-        // Get all charging session for these plans in the given time box
-        // Flatten child plan chargingSessions (optional arrays) into a single [ChargingSession]
-        let relatedSessionsInRange: [ChargingSession] = allRelatedPlans.flatMap { $0.chargingSessions(in: timeBox) }
-        
-        // Get the aggregated data per session and sum them up per period. We use the granularity to determine the grouping key for each session.
-        var periodData: [Date: (consumption: Measurement<UnitEnergy>, cost: Cost)] = [:]
-        for session in relatedSessionsInRange {
-            let sessionData = session.aggregatedData(period: granularity)
-            
-            // Add to periodData
-            for (periodKey, data) in sessionData {
-                if let existingData = periodData[periodKey] {
-                    periodData[periodKey] = (consumption: existingData.consumption + data.energy, cost: existingData.cost + data.cost)
-                } else {
-                    periodData[periodKey] = (consumption: data.energy, cost: data.cost)
-                }
-            }
-        }
-        
-        return periodData
     }
     
     // MARK: - Simple in-memory cache for data(in:)

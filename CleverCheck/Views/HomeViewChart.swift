@@ -83,10 +83,7 @@ struct HomeViewChart: View {
                 // the task to re-run and refresh `data`.
                 .task(id: "\(timeBox.selectedResolution)-\(timeBox.selectedDate.timeIntervalSince1970)-\(location.id.uuidString)-\(settings.valueSource.rawValue)") {
                     do {
-                        data = try await location.data(
-                            in: timeBox,
-                            modelContext: modelContext
-                        )
+                        data = try await location.data(in: timeBox)
                     } catch {
                         activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
                         showingAlert = true

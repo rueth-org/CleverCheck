@@ -488,7 +488,9 @@ final class HomeConsumption: Comparable {
         guard let granularity = await timeBox.selectedResolution.powerDataGranularity else { return [] }
         let timeBoxStart = await max(timeBox.timePeriod?.start ?? validFrom, validFrom)
         let timeBoxEnd = await min(timeBox.timePeriod?.end ?? validUntil, validUntil)
-        
+        debugPrint("Time period start: \(String(describing: await timeBox.timePeriod?.start)), end: \(String(describing: await timeBox.timePeriod?.end))")
+        debugPrint("Valid from: \(validFrom), valid until: \(validUntil)")
+        debugPrint("Calculating home consumption data for \(descriptionWithDate) from \(timeBoxStart) to \(timeBoxEnd) with granularity \(granularity)")
         guard validUntil > validFrom, timeBoxEnd > timeBoxStart else { return [] }
         
         func split(

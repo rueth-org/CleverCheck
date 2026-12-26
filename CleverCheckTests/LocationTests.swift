@@ -91,10 +91,7 @@ struct LocationTests {
         Location.invalidateCache()
         UserSettings.shared.disableCache = true
         UserSettings.shared.valueSource = .invoice
-        let allData = try await location.data(
-            in: timeBox,
-            modelContext: modelContainer.mainContext
-        )
+        let allData = try await location.data(in: timeBox)
         let selectedMonth = UserSettings.shared.groupingDateFormatter.string(from: selectedDate)
         let data = allData.filter { $0.groupingKey == selectedMonth }
 

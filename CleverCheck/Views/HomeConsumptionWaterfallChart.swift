@@ -176,10 +176,7 @@ struct HomeConsumptionWaterfallChart: View {
         .onAppear {
             Task {
                 do {
-                    data = try await location.data(
-                        in: timeBox,
-                        modelContext: modelContext
-                    )
+                    data = try await location.data(in: timeBox)
                 } catch {
                     activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
                     showingAlert = true
