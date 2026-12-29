@@ -51,8 +51,10 @@ struct HomeViewChart: View {
         return data.filter { allowedTypes.contains($0.consumptionType) }
     }
 
-    // pending tap location relative to the TapLocationView bounds
+    // Pending locations relative to the TapLocationView bounds
     @State private var pendingTapLocation: CGPoint? = nil
+    @State private var pendingLongPressLocation: CGPoint? = nil
+    @State private var selectedPeriodKey: String?
     
     @State private var showingFilterSelection: Bool = false
 
@@ -82,6 +84,7 @@ struct HomeViewChart: View {
                 // We include the location's id in the task id so switching locations triggers
                 // the task to re-run and refresh `data`.
                 .task(id: "\(timeBox.selectedResolution)-\(timeBox.selectedDate.timeIntervalSince1970)-\(location.id.uuidString)-\(settings.valueSource.rawValue)") {
+                    selectedPeriodKey = nil
                     do {
                         data = try await location.data(in: timeBox)
                     } catch {
@@ -151,10 +154,15 @@ struct HomeViewChart: View {
                         }
                     }()
 
-                    TapLocationView { loc in
-                        // loc is relative to the TapLocationView bounds (we size it to plotFrame)
-                        pendingTapLocation = loc
-                    }
+                    TapLocationView(
+                        onTapLocation: { loc in
+                            // loc is relative to the TapLocationView bounds (we size it to plotFrame)
+                            pendingTapLocation = loc
+                        },
+                        onLongPressLocation: { loc in
+                            pendingLongPressLocation = loc
+                        }
+                    )
                     .id(chartKeyId + "_\(Int(plotFrame.size.width))_\(Int(plotFrame.size.height))")
                     .frame(width: plotFrame.size.width, height: plotFrame.size.height)
                     .position(x: plotFrame.midX, y: plotFrame.midY)
@@ -173,9 +181,62 @@ struct HomeViewChart: View {
 
                         pendingTapLocation = nil
                     }
+                    .onChange(of: pendingLongPressLocation) { _old, newLoc in
+                        guard let newLoc else { return }
+                        let xInPlot = newLoc.x
+
+                        if let key = proxy.value(atX: xInPlot, as: String.self) {
+                            selectedPeriodKey = key
+                        } else if let date = proxy.value(atX: xInPlot, as: Date.self) {
+                            selectedPeriodKey = timeBox.getKeysForDate(date).display
+                        } else if let number = proxy.value(atX: xInPlot, as: Double.self) {
+                            selectedPeriodKey = String(number)
+                        }
+
+                        pendingLongPressLocation = nil
+                    }
                 }
             }
         }
+    }
+
+    private func barDetailsPopover(for periodKey: String, data: [PeriodData]) -> some View {
+        let periodData = data.filter { $0.displayKey == periodKey }.sorted()
+        let currency = UserSettings.shared.currencyIdentifier
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(periodKey)
+                .font(.headline)
+
+            ForEach(periodData, id: \.id) { dataSet in
+                HStack(alignment: .top) {
+                    Text(NSLocalizedString(dataSet.consumptionType.rawValue, comment: ""))
+                    Spacer(minLength: 16)
+                    VStack(alignment: .trailing) {
+                        Text(dataSet.consumption.converted(to: UserSettings.shared.energyUnit).formatted())
+                        Text(dataSet.totalCost.converted(to: currency)?.formatted() ?? "-")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.subheadline)
+            }
+
+            if periodData.count > 1 {
+                Divider()
+                HStack {
+                    Text("Total")
+                    Spacer()
+                    VStack(alignment: .trailing) {
+                        Text(periodData.map(\.consumption).reduce(.init(value: 0, unit: .kilowattHours), +).converted(to: UserSettings.shared.energyUnit).formatted())
+                        Text(periodData.map(\.totalCost).reduce(.init(amount: 0, currency: currency), +).converted(to: currency)?.formatted() ?? "-")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+        }
+        .padding()
+        .presentationCompactAdaptation(.popover)
     }
 
     func barTapped(_ key: String) {
@@ -230,30 +291,20 @@ struct HomeViewChart: View {
                         .foregroundStyle(by: .value("Data Type", NSLocalizedString(dataSet.consumptionType.rawValue, comment: "")))
                     }
                     
-                    ForEach(aggregatedEnergySumsLocal, id: \.timeKey) { item in
-                        PointMark(
-                            x: .value("Month", item.timeKey),
-                            y: .value("Total", item.sum)
-                        )
-                        .symbol(.circle)
-                        .opacity(0)
-                        .annotation(position: .top, alignment: .center) {
-                            Group {
-                                Text(UserSettings.shared.format(item.sum, withSignificantDigits: 3))
-                            }
-                            .font(.caption)
-                            .foregroundColor(.black)
-                            .padding(4)
-                            .background(Color.white.opacity(0.8))
-                            .cornerRadius(6)
-                        }
-                    }
                 }
                 .chartYAxisLabel(UserSettings.shared.energyUnitSymbol)
                 .chartForegroundStyleScale(range: displayColors(for: sortedData))
                 .chartLegend(.visible)
                 .chartOverlay { proxy in
                     readTappedPosition(proxy, aggregatedSums: aggregatedEnergySumsLocal, data: data)
+                }
+                .popover(isPresented: Binding(
+                    get: { selectedPeriodKey != nil },
+                    set: { if !$0 { selectedPeriodKey = nil } }
+                )) {
+                    if let selectedPeriodKey {
+                        barDetailsPopover(for: selectedPeriodKey, data: data)
+                    }
                 }
             }
         }
@@ -349,30 +400,20 @@ struct HomeViewChart: View {
                         .foregroundStyle(by: .value("Data Type", NSLocalizedString(dataSet.consumptionType.rawValue, comment: "")))
                     }
                     
-                    ForEach(aggregatedCostSumsLocal, id: \.timeKey) { item in
-                        PointMark(
-                            x: .value("Month", item.timeKey),
-                            y: .value("Total", item.sum)
-                        )
-                        .symbol(.circle)
-                        .opacity(0)
-                        .annotation(position: .top, alignment: .center) {
-                            Group {
-                                Text(UserSettings.shared.format(item.sum, withSignificantDigits: 3))
-                            }
-                            .font(.caption)
-                            .foregroundColor(.black)
-                            .padding(4)
-                            .background(Color.white.opacity(0.8))
-                            .cornerRadius(6)
-                        }
-                    }
                 }
                 .chartYAxisLabel(UserSettings.shared.currencyIdentifier)
                 .chartForegroundStyleScale(range: displayColors(for: sortedData))
                 .chartLegend(.visible)
                 .chartOverlay { proxy in
                     readTappedPosition(proxy, aggregatedSums: aggregatedCostSumsLocal, data: data)
+                }
+                .popover(isPresented: Binding(
+                    get: { selectedPeriodKey != nil },
+                    set: { if !$0 { selectedPeriodKey = nil } }
+                )) {
+                    if let selectedPeriodKey {
+                        barDetailsPopover(for: selectedPeriodKey, data: data)
+                    }
                 }
             }
         }
