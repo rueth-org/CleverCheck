@@ -8,6 +8,12 @@
 import Foundation
 import SwiftData
 
+struct PublicSeasonalPriceGroup: Codable, Hashable, Identifiable {
+    let id: Int
+    let name: String
+    let countryCode: String
+}
+
 /// Represents a seasonal price with a start and end date, and associated time-dependent prices.
 /// Default start and end dates are beginning end end of the current year.
 struct PublicSeasonalPrice: Codable, Hashable {

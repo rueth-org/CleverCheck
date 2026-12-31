@@ -404,22 +404,18 @@ final class PowerPriceDataService {
         }
     }
     
-    func seasonalPriceGroups() async throws -> [String: Int] {
+    func seasonalPriceGroups() async throws -> [PublicSeasonalPriceGroup] {
         let data = try await apiClient.request(path: seasonalPriceGroupTableName, method: "GET")
         
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let seasonalPriceGroupDBRecords = try decoder.decode(SeasonalPriceGroupDBRecords.self, from: data)
-        
-        var result: [String: Int] = [:]
-        for entry in seasonalPriceGroupDBRecords.records {
-            result[entry.name] = entry.id
+        let records = try decoder.decode(SeasonalPriceGroupDBRecords.self, from: data).records
+        return records.map {
+            PublicSeasonalPriceGroup(id: $0.id, name: $0.name, countryCode: $0.countrycode)
         }
-        
-        return result
     }
     
-    func seasonalPrices(for group: SeasonalPriceGroup, at date: Date? = nil) async throws -> [PublicSeasonalPrice] {
+    func seasonalPrices(for group: PublicSeasonalPriceGroup, at date: Date? = nil) async throws -> [PublicSeasonalPrice] {
         // Filter by date if provided
         var queryItems: [URLQueryItem] = []
         if let date = date {
@@ -440,8 +436,9 @@ final class PowerPriceDataService {
         decoder.dateDecodingStrategy = .iso8601
         let seasonalPriceDBRecords = try decoder.decode(SeasonalPriceDBRecords.self, from: data)
         
-        // Create the SeasonalPrice array
-        return try seasonalPriceDBRecords.records.map { try PublicSeasonalPrice(from: $0) }
+        return try seasonalPriceDBRecords.records
+            .map { try PublicSeasonalPrice(from: $0) }
+            .filter { $0.groupName == group.name && $0.groupCountryCode == group.countryCode }
     }
 
     //

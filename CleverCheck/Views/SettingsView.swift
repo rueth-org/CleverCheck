@@ -32,6 +32,7 @@ struct SettingsView: View {
         case Chargers
         case Locations
         case ChargingCostPlans
+        case PublicSeasonalPrices
     }
     
     @Environment(\.modelContext) private var modelContext
@@ -77,6 +78,7 @@ struct SettingsView: View {
     
     @State private var isEditingVATRate: Bool = false
     @State private var showingCurrencySelector: Bool = false
+
     
     var body: some View {
         NavigationStack(path: $navigationPath) {
@@ -93,6 +95,9 @@ struct SettingsView: View {
                     }
                     Button("Charging Cost Plans") {
                         navigationPath.append(NavigationDestination.ChargingCostPlans)
+                    }
+                    Button("Public Seasonal Prices") {
+                        navigationPath.append(NavigationDestination.PublicSeasonalPrices)
                     }
                 }
                 
@@ -293,8 +298,11 @@ struct SettingsView: View {
                     ChargersView(navigationPath: $navigationPath)
                 case .ChargingCostPlans:
                     ChargingCostPlansView(navigationPath: $navigationPath)
+                case .PublicSeasonalPrices:
+                    PublicSeasonalPricesView()
                 }
             }
+
             .navigationDestination(for: CarsView.NavigationDestination.self) { screen in
                 switch screen {
                 case .NewCar:
