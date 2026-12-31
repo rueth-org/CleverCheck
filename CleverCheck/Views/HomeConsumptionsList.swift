@@ -114,7 +114,8 @@ struct HomeConsumptionsList: View {
                     amount: priceElement.amount,
                     inclVAT: priceElement.isGross,
                     type: priceElement.type,
-                    vatRate: priceElement.vatRate
+                    vatRate: priceElement.vatRate,
+                    excludeFromSimulation: priceElement.excludeFromSimulation
                 )
                 newPriceElement.seasonalPrice = priceElement.seasonalPrice
                 newConsumption.priceElements!.append(newPriceElement)

@@ -70,7 +70,7 @@ final class PriceElement: Identifiable, Equatable {
         isGross ? "Gross" : "Net"
     }
     
-    init(label: String, amount: Cost, inclVAT: Bool, type: PriceElementType, vatRate: Double? = nil, excludeFromSimulation: Bool = false) {
+    init(label: String, amount: Cost, inclVAT: Bool, type: PriceElementType, vatRate: Double? = nil, excludeFromSimulation: Bool) {
         self.label = label
         self.amount = amount
         self.type = type
