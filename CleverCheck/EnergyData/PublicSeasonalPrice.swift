@@ -31,8 +31,8 @@ struct PublicSeasonalPrice: Codable, Hashable {
         self.prices = prices
     }
     
-    func seasonalPriceGroup(context: ModelContext) -> SeasonalPriceGroup {
-        SeasonalPriceGroup.getOrCreateSeasonalPriceGroup(name: groupName, countryCode: groupCountryCode, in: context)
+    func seasonalPriceGroup(context: ModelContext) throws -> SeasonalPriceGroup {
+        try SeasonalPriceGroup.getOrCreateSeasonalPriceGroup(name: groupName, countryCode: groupCountryCode, in: context)
     }
 }
 

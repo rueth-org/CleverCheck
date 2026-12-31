@@ -19,7 +19,9 @@ struct CleverCheckApp: App {
                 ChargingSession.self,
                 PriceElement.self,
                 Location.self,
-                HomeConsumption.self
+                HomeConsumption.self,
+                SeasonalPriceGroup.self,
+                SeasonalPrice.self
             )
             // Turn off automatic implicit saves
             container.mainContext.autosaveEnabled = false

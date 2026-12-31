@@ -15,8 +15,8 @@ struct SeasonalPriceEditor: View {
     
     @State var name: String = ""
     @State var group: SeasonalPriceGroup? = nil
-    @State var startDate: Date = Date()
-    @State var endDate: Date = Date()
+    @State var startDate: Date = Calendar.current.date(from: Calendar.current.dateComponents([.year], from: Date())) ?? Date()
+    @State var endDate: Date = Calendar.current.date(byAdding: DateComponents(year: 1, day: -1), to: Calendar.current.date(from: Calendar.current.dateComponents([.year], from: Date())) ?? Date()) ?? Date()
     @State var includingVAT: Bool = false
     @State var prices: Dictionary<Double, Cost> = [0.0: Cost(amount: 0.0)]
     
@@ -82,9 +82,13 @@ struct SeasonalPriceEditor: View {
                                 .textFieldStyle(RoundedBorderTextFieldStyle())
                                 .frame(width: 100)
                                 Button {
+                                    let newTime = Double(editingHour ?? 0) + Double(editingMinute ?? 0) / 60.0
+                                    if newTime != time && prices[newTime] != nil {
+                                        activeAlert = SimpleAlert(type: .error(message: "A price already exists at that time."))
+                                        showingAlert = true
+                                        return
+                                    }
                                     withAnimation {
-                                        // Save the edited time and cost
-                                        let newTime = Double(editingHour ?? 0) + Double(editingMinute ?? 0) / 60.0
                                         let newCost = prices[time]!
                                         prices.removeValue(forKey: time)
                                         prices[newTime] = newCost
@@ -122,19 +126,18 @@ struct SeasonalPriceEditor: View {
                         }
                     }
                     .swipeActions(edge: .leading) {
-                        Button {
-                            // Add a new price entry for this time
-                            let newCost = Cost(amount: 0.0)
-                            let newTime = time + 1 // Add one hour
-                            prices[newTime] = newCost
-                            
-                            // Set edit mode
-                            editedTime = newTime
-                            editingHour = Int(newTime)
-                            editingMinute = Int((newTime - Double(editingHour ?? 0)) * 60)
-                        } label: {
-                            Label("Add", systemImage: "plus")
-                        }.tint(.green)
+                        if time + 1 <= 23.75 {
+                            Button {
+                                let newCost = Cost(amount: 0.0)
+                                let newTime = time + 1
+                                prices[newTime] = newCost
+                                editedTime = newTime
+                                editingHour = Int(newTime)
+                                editingMinute = Int((newTime - Double(editingHour ?? 0)) * 60)
+                            } label: {
+                                Label("Add", systemImage: "plus")
+                            }.tint(.green)
+                        }
                     }
                     .swipeActions(edge: .trailing) {
                         if canDelete(time) {
@@ -214,6 +217,16 @@ struct SeasonalPriceEditor: View {
             showingAlert = true
             return
         }
+        if endDate < startDate {
+            activeAlert = SimpleAlert(type: .error(message: "The end date must not be before the start date."))
+            showingAlert = true
+            return
+        }
+        if prices[0.0] == nil {
+            activeAlert = SimpleAlert(type: .error(message: "A price at 00:00 is required."))
+            showingAlert = true
+            return
+        }
         
         if isNewSeasonalPrice {
             let newSeasonalPrice = SeasonalPrice(
@@ -243,9 +256,13 @@ struct SeasonalPriceEditor: View {
             }
         }
         
-        // Save data and leave editor
-        try? modelContext.save()
-        navigationPath.removeLast()
+        do {
+            try modelContext.save()
+            navigationPath.removeLast()
+        } catch {
+            activeAlert = SimpleAlert(type: .error(message: "Could not save the seasonal price."))
+            showingAlert = true
+        }
     }
     
     private func canDelete(_ time: Double) -> Bool {

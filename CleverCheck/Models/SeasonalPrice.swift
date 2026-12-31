@@ -51,15 +51,12 @@ final class SeasonalPrice: Identifiable, Equatable, Comparable {
     func getConvertedPrice(hour: Int, minute: Int, includingVAT: Bool = UserSettings.shared.displayGrossPrices) -> Cost {
         // Convert hour and minute into a double
         let hourDouble = Double(hour) + Double(minute) / 60.0
-        var price: Cost
-        
-        let sortedTimes = prices.keys.sorted()
-        for time in sortedTimes.reversed() {
-            if hourDouble >= time {
-                price = prices[time]!.converted(to: UserSettings.shared.currencyIdentifier) ?? prices[time]!
-            }
-        }
-        price = prices[0.0]!.converted(to: UserSettings.shared.currencyIdentifier) ?? prices[0.0]!
+        let fallbackPrice = prices[0.0] ?? Cost(amount: 0.0)
+        let applicablePrice = prices.keys
+            .filter { $0 <= hourDouble }
+            .max()
+            .flatMap { prices[$0] } ?? fallbackPrice
+        let price = applicablePrice.converted(to: UserSettings.shared.currencyIdentifier) ?? applicablePrice
         
         if includingVAT && !self.includingVAT {
             return Cost(amount: price.amount * (1 + UserSettings.shared.vatRate), currency: price.currency)

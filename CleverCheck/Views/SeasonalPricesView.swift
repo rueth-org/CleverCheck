@@ -17,6 +17,8 @@ struct SeasonalPricesView: View {
     @Environment(\.modelContext) private var modelContext
     @Binding var navigationPath: NavigationPath
     @Binding var selectedSeasonalPrice: SeasonalPrice?
+    @State private var showingAlert = false
+    @State private var activeAlert: SimpleAlert?
     
     var predicate: Predicate<SeasonalPrice> {
         .true
@@ -78,6 +80,15 @@ struct SeasonalPricesView: View {
                 }
             }
         }
+        .alert(
+            activeAlert?.title() ?? "Notice",
+            isPresented: $showingAlert,
+            presenting: activeAlert
+        ) { activeAlert in
+            activeAlert.actionButtons()
+        } message: { activeAlert in
+            activeAlert.message()
+        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text("Seasonal Prices")
@@ -98,7 +109,12 @@ struct SeasonalPricesView: View {
         withAnimation {
             modelContext.delete(seasonalPrice)
         }
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            activeAlert = SimpleAlert(type: .error(message: "Could not delete the seasonal price."))
+            showingAlert = true
+        }
     }
     
     private func canDelete(_ seasonalPrice: SeasonalPrice) -> Bool {

@@ -260,6 +260,8 @@ struct DataEncoder {
         var id: UUID
         var name: String
         var group: String?
+        var groupID: UUID?
+        var groupCountryCode: String?
         var startDate: Date
         var endDate: Date
         var includingVAT: Bool
@@ -532,6 +534,8 @@ struct DataEncoder {
                 id: seasonalPrice.id,
                 name: seasonalPrice.name,
                 group: seasonalPrice.group?.name,
+                groupID: seasonalPrice.group?.id,
+                groupCountryCode: seasonalPrice.group?.countryCode,
                 startDate: seasonalPrice.startDate,
                 endDate: seasonalPrice.endDate,
                 includingVAT: seasonalPrice.includingVAT,

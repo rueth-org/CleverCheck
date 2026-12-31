@@ -14,6 +14,7 @@ public struct DataImportReport {
     public var chargingSessions: Int = 0
     public var chargingSessionTemplates: Int = 0
     public var homeConsumptions: Int = 0
+    public var seasonalPriceGroups: Int = 0
     public var seasonalPrices: Int = 0
     public var priceElements: Int = 0
     public var userSettingsApplied: Bool = false
@@ -71,6 +72,7 @@ public struct DataImporter {
             let existingSeasonalPriceGroups: [SeasonalPriceGroup] = (try? modelContext.fetch(FetchDescriptor<SeasonalPriceGroup>())) ?? []
             let existingSeasonalPriceGroupsById = Dictionary(uniqueKeysWithValues: existingSeasonalPriceGroups.map { ($0.id, $0) })
             let existingSeasonalPriceGroupIds = Set(existingSeasonalPriceGroupsById.keys)
+            seasonalPriceGroupsById = existingSeasonalPriceGroupsById
             
             let existingSeasonalPrices: [SeasonalPrice] = (try? modelContext.fetch(FetchDescriptor<SeasonalPrice>())) ?? []
             let existingSeasonalPricesById = Dictionary(uniqueKeysWithValues: existingSeasonalPrices.map { ($0.id, $0) })
@@ -237,6 +239,7 @@ public struct DataImporter {
                 seasonalPriceGroup.id = dto.id
                 modelContext.insert(seasonalPriceGroup)
                 seasonalPriceGroupsById[dto.id] = seasonalPriceGroup
+                report.seasonalPriceGroups += 1
             }
             
             // Insert seasonal prices
@@ -245,9 +248,10 @@ public struct DataImporter {
                     continue
                 }
                 
-                let seasonalPriceGroup = dto.group.flatMap { groupName in
-                    seasonalPriceGroupsById.values.first(where: { $0.name == groupName }) ??
-                    existingSeasonalPriceGroupsById.values.first(where: { $0.name == groupName })
+                let seasonalPriceGroup = dto.groupID.flatMap { seasonalPriceGroupsById[$0] } ?? dto.group.flatMap { groupName in
+                    seasonalPriceGroupsById.values.first(where: {
+                        $0.name == groupName && (dto.groupCountryCode == nil || $0.countryCode == dto.groupCountryCode)
+                    })
                 }
                 
                 let seasonalPrice = SeasonalPrice(
@@ -433,8 +437,10 @@ public struct DataImporter {
             }
 
             return report
-        } catch let err {
-            throw DataImportError.decodingError(err)
+        } catch let error as DataImportError {
+            throw error
+        } catch {
+            throw DataImportError.decodingError(error)
         }
     }
 

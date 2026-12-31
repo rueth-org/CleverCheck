@@ -18,7 +18,9 @@ enum TestHelpers {
             ChargingSessionTemplate.self,
             PriceElement.self,
             Location.self,
-            HomeConsumption.self
+            HomeConsumption.self,
+            SeasonalPriceGroup.self,
+            SeasonalPrice.self
         ])
         let container = try ModelContainer(for: schema, configurations: [config])
         // Disable autosave to avoid background persistence during tests

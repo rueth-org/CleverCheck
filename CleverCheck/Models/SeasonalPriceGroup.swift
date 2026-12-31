@@ -27,15 +27,15 @@ final class SeasonalPriceGroup: Identifiable, Equatable, Comparable {
         return lhs.name < rhs.name
     }
     
-    static func getOrCreateSeasonalPriceGroup(name: String, countryCode: String, in context: ModelContext) -> SeasonalPriceGroup {
+    static func getOrCreateSeasonalPriceGroup(name: String, countryCode: String, in context: ModelContext) throws -> SeasonalPriceGroup {
         let fetchDescriptor = FetchDescriptor<SeasonalPriceGroup>(predicate: #Predicate { $0.name == name && $0.countryCode == countryCode })
-        if let existingGroup = try? context.fetch(fetchDescriptor).first {
+        if let existingGroup = try context.fetch(fetchDescriptor).first {
             return existingGroup
-        } else {
-            let newGroup = SeasonalPriceGroup(name: name, countryCode: countryCode)
-            context.insert(newGroup)
-            try? context.save()
-            return newGroup
         }
+
+        let newGroup = SeasonalPriceGroup(name: name, countryCode: countryCode)
+        context.insert(newGroup)
+        try context.save()
+        return newGroup
     }
 }
