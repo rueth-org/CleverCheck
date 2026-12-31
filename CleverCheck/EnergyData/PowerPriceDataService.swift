@@ -123,92 +123,104 @@ final class PowerPriceDataService {
         }
     }
 
-    /// Returns the power prices for the given location and time range. Tries to read month JSON files
-    /// from the configured webserver first. For any month file that is missing or does not contain
-    /// data for the requested range, the corresponding PowerPrice provider's `fetchPowerPrices` is
-    /// called for that month. Fetched data is written back (attempts HTTP PUT; falls back to local
-    /// cache file) and the collected prices covering the requested range are returned.
+    /// Returns the power prices for the requested time range. Existing records are loaded from
+    /// the API client's database first; only missing provider intervals are fetched and persisted.
     func dayAheadPrices(for location: Location, from start: Date, to end: Date) async throws -> [PowerPrice] {
         guard let serviceName = location.powerPriceServiceName, !serviceName.isEmpty else {
             throw EnergyDataError.missingServiceName
         }
-
-        if end < start {
+        guard end >= start else {
             throw EnergyDataError.invalidData("Start date must be before end date")
         }
-
         guard let providerType = findProviderType(named: serviceName) else {
             throw EnergyDataError.serviceClassNotFound(serviceName)
         }
-        let region = location.powerPriceRegion
-        var calendar = Calendar(identifier: .gregorian)
         guard let timeZone = TimeZone(identifier: providerType.timeZone) else {
             throw EnergyDataError.invalidData("Invalid timezone identifier: \(providerType.timeZone)")
         }
+
+        let region = location.powerPriceRegion
+        let existingPrices = try await fetchPrices(
+            path: powerPriceTableName,
+            provider: serviceName,
+            region: region,
+            from: start,
+            to: end
+        )
+        let provider = providerType.init()
+        let missingRanges = missingPriceRanges(
+            in: existingPrices,
+            from: start,
+            to: end,
+            region: region,
+            providerRegions: provider.regions,
+            granularity: providerType.granularity,
+            timeZone: timeZone
+        )
+
+        var fetchedPrices: [PowerPrice] = []
+        for range in missingRanges {
+            fetchedPrices.append(contentsOf: try await provider.fetchPowerPrices(
+                from: range.from,
+                to: range.to,
+                for: range.region.map { [$0] },
+                includingVAT: UserSettings.shared.displayGrossPrices
+            ))
+        }
+
+        if !fetchedPrices.isEmpty {
+            try await writePrices(fetchedPrices, path: powerPriceTableName)
+        }
+
+        return filterPrices(existingPrices + fetchedPrices, from: start, to: end, region: region)
+    }
+
+    private struct MissingPriceRange {
+        let from: Date
+        let to: Date
+        let region: String?
+    }
+
+    private func missingPriceRanges(
+        in prices: [PowerPrice],
+        from start: Date,
+        to end: Date,
+        region: String?,
+        providerRegions: [String],
+        granularity: PowerDataGranularity,
+        timeZone: TimeZone
+    ) -> [MissingPriceRange] {
+        var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
+        let regions = region.map { [$0] } ?? providerRegions
+        var ranges: [MissingPriceRange] = []
 
-        // Compute first day of start's month
-        let startComps = calendar.dateComponents([.year, .month], from: start)
-        guard let startOfFirstMonth = calendar.date(from: DateComponents(year: startComps.year, month: startComps.month, day: 1)) else {
-            throw EnergyDataError.invalidData("Cannot determine start of first month")
+        for requestedRegion in regions {
+            var missingStart: Date?
+            var slot = start
+            while slot < end {
+                let hasPrice = prices.contains { price in
+                    price.region == requestedRegion &&
+                    calendar.isDate(price.timeUTC, equalTo: slot, toGranularity: granularity.granularity)
+                }
+
+                if !hasPrice, missingStart == nil {
+                    missingStart = slot
+                }
+
+                let nextSlot = calendar.date(byAdding: granularity.granularity, value: granularity == .quarterHour ? 15 : 1, to: slot) ?? end
+                if hasPrice, let rangeStart = missingStart {
+                    ranges.append(MissingPriceRange(from: rangeStart, to: slot, region: requestedRegion))
+                    missingStart = nil
+                }
+                slot = min(nextSlot, end)
+            }
+            if let rangeStart = missingStart {
+                ranges.append(MissingPriceRange(from: rangeStart, to: end, region: requestedRegion))
+            }
         }
 
-        var collected: [PowerPrice] = []
-        
-        var currentMonth = startOfFirstMonth
-        while currentMonth <= end {
-            let comps = calendar.dateComponents([.year, .month], from: currentMonth)
-            guard let year = comps.year, let month = comps.month else { break }
-            let monthString = String(format: "%04d-%02d", year, month)
-            let filename = "\(serviceName)_\(monthString).json"
-            
-            // Try to load the prices from server
-            var success = false
-            do {
-                if let prices = try await fetchPrices(path: powerPriceTableName, provider: serviceName, region: region, from: start, to: end) {
-                    collected.append(contentsOf: prices)
-                    success = true
-                }
-            } catch {
-                debugPrint("Failed to load from \(powerPriceTableName): \(error)")
-            }
-            
-            // If not successful, try to load from local cache before asking the provider
-            if !success {
-                if let cached = try? loadPricesFromLocalCache(filename, region: region, from: start, to: end) {
-                    collected.append(contentsOf: cached)
-                } else {
-                    // Need to fetch from provider for this month
-                    // Determine month range for provider call
-                    guard let startOfMonth = calendar.date(from: DateComponents(year: year, month: month, day: 1)) else {
-                        throw EnergyDataError.invalidData("Cannot determine start of month")
-                    }
-                    guard let startOfNextMonth = calendar.date(byAdding: .month, value: 1, to: startOfMonth) else {
-                        throw EnergyDataError.invalidData("Cannot determine start of next month")
-                    }
-                    
-                    let providerInstance: PowerPriceAPIProtocol = providerType.init()
-                    let fetchedPrices = try await providerInstance.fetchPowerPrices(from: startOfMonth, to: startOfNextMonth, for: region != nil ? [region!] : nil, includingVAT: UserSettings.shared.displayGrossPrices)
-                    collected.append(contentsOf: fetchedPrices)
-                    
-                    // Try to write back to remote; if it fails, write local cache
-                    do {
-                        try await writePrices(fetchedPrices, path: powerPriceTableName)
-                    } catch {
-                        debugPrint("Failed to write prices to remote, error: \(error)")
-                        try writePricesToLocalCache(fetchedPrices, filename: filename)
-                    }
-                }
-            }
-
-            // advance to next month
-            guard let next = calendar.date(byAdding: .month, value: 1, to: currentMonth) else { break }
-            currentMonth = next
-        }
-
-        // Filter collected prices to the requested time window and region
-        let filtered = filterPrices(collected, from: start, to: end, region: region)
-        return filtered
+        return ranges
     }
 
     private func findMatchingPrice(in prices: [PowerPrice], for time: Date, region: String?) -> PowerPrice? {
@@ -280,7 +292,7 @@ final class PowerPriceDataService {
         let _ = try await apiClient.request(path: path, method: "POST", queryItems: [queryItem], body: data)
     }
 
-    private func fetchPrices(path: String, provider: String, region: String?, from: Date, to: Date) async throws -> [PowerPrice]? {
+    private func fetchPrices(path: String, provider: String, region: String?, from: Date, to: Date) async throws -> [PowerPrice] {
         let queryItems = filterRecords(provider: provider, region: region, from: from, to: to)
         let data = try await apiClient.request(path: path, method: "GET", queryItems: queryItems)
         
@@ -300,83 +312,7 @@ final class PowerPriceDataService {
             try PowerPrice(from: $0, timeZone: providerTimeZone)
         }
         
-        if checkTimePeriodCoverage(powerPrices, for: region, from: from, to: to) {
-            return powerPrices
-        } else {
-            return nil
-        }
-    }
-
-    private func writePricesToLocalCache(_ prices: [PowerPrice], filename: String) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted]
-        encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(prices)
-
-        let fm = FileManager.default
-        let cacheDir = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let dir = cacheDir.appending(path: "EnergyData", directoryHint: .isDirectory)
-        if !fm.fileExists(atPath: dir.path) {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-        let fileURL = dir.appendingPathComponent(filename)
-        debugPrint("Writing energy data to local cache at \(fileURL.path)")
-        try data.write(to: fileURL, options: .atomic)
-    }
-
-    private func loadPricesFromLocalCache(_ filename: String, region: String?, from: Date, to: Date) throws -> [PowerPrice]? {
-        let fm = FileManager.default
-        let cacheDir = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let dir = cacheDir.appendingPathComponent("EnergyData", isDirectory: true)
-        let fileURL = dir.appendingPathComponent(filename)
-
-        if !fm.fileExists(atPath: fileURL.path) {
-            return nil
-        }
-
-        debugPrint("Loading energy data from local cache at \(fileURL.path)")
-        let data = try Data(contentsOf: fileURL)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let powerPrices = try decoder.decode([PowerPrice].self, from: data)
-        
-        if checkTimePeriodCoverage(powerPrices, for: region, from: from, to: to) {
-            return powerPrices
-        } else {
-            return nil
-        }
-    }
-    
-    /// Checks if the power price array contains covers the from-to range, otherwise the data might be outdated.
-    /// - Parameters:
-    ///   - powerPrices: The array of power prices to be checked.
-    ///   - region: The region, nil if unknown or irrelevant.
-    ///   - from: The start of the time period.
-    ///   - to: The end of the time period.
-    /// - Returns: True if power prices array is up-to-date, false otherwise.
-    private func checkTimePeriodCoverage(_ powerPrices: [PowerPrice], for region: String?, from: Date, to: Date) -> Bool {
-        let sortedPowerPrices = region != nil ? powerPrices.filter { $0.region == region! }.sorted(by: { $0.timeUTC < $1.timeUTC }) : powerPrices.sorted(by: { $0.timeUTC < $1.timeUTC })
-        
-        if let firstPrice = sortedPowerPrices.first, let lastPrice = sortedPowerPrices.last {
-            let firstPriceTime = firstPrice.timeUTC
-            
-            // Advance the final interval using the provider calendar so monthly and DST-sensitive
-            // intervals use calendar semantics instead of a fixed minute count.
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = lastPrice.timeZone
-            guard let lastPriceTime = lastPrice.timeUTC.addingPeriod(lastPrice.granularity, calendar: calendar) else {
-                return false
-            }
-            
-            // The time of the last price needs to be later or equal than the current time
-            if firstPriceTime <= from && to <= lastPriceTime {
-                return true
-            } else {
-                return false
-            }
-        } else {
-            return false
-        }
+        return powerPrices
     }
     
     /// Appends filters to the base URL according to https://github.com/mevdschee/php-crud-api
