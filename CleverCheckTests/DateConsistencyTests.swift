@@ -71,11 +71,9 @@ struct DateConsistencyTests {
         )
         UserSettings.shared.valueSource = .invoice
         let timeBox = TimeBox(selectedDate: start, selectedResolution: .yearly, allowedResolutions: [.yearly]) { _ in }
-        let modelContainer = try TestHelpers.makeModelContainer()
-
         let data = try await home.data(in: timeBox)
-        let keys = data.keys.sorted()
+        let dates = data.map(\.date).sorted()
 
-        #expect(keys == [start, try #require(calendar.date(from: DateComponents(year: 2026, month: 2, day: 1)))])
+        #expect(dates == [start, try #require(calendar.date(from: DateComponents(year: 2026, month: 2, day: 1)))])
     }
 }
