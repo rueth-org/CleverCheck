@@ -23,6 +23,9 @@ struct HomeView: View {
         selectIndividualItem: { _ in }
     )
     
+    @State private var showingAlert: Bool = false
+    @State private var activeAlert: SimpleAlert?
+    
     @Query(filter: #Predicate<Location> { location in
         location.isArchived == false
     }, sort: \Location.name) private var locations: [Location]
@@ -47,6 +50,8 @@ struct HomeView: View {
                     HomeViewChart(
                         location: selectedLocation,
                         timeBox: timeBox,
+                        showingAlert: $showingAlert,
+                        activeAlert: $activeAlert,
                         onBarTap: { dateKey in
                             timeBox.switchResolution(dateKey)
                         }

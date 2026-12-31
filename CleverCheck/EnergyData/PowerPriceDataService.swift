@@ -137,8 +137,15 @@ final class PowerPriceDataService {
             throw EnergyDataError.invalidData("Start date must be before end date")
         }
 
+        guard let providerType = findProviderType(named: serviceName) else {
+            throw EnergyDataError.serviceClassNotFound(serviceName)
+        }
         let region = location.powerPriceRegion
-        let calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
+        guard let timeZone = TimeZone(identifier: providerType.timeZone) else {
+            throw EnergyDataError.invalidData("Invalid timezone identifier: \(providerType.timeZone)")
+        }
+        calendar.timeZone = timeZone
 
         // Compute first day of start's month
         let startComps = calendar.dateComponents([.year, .month], from: start)
@@ -147,8 +154,7 @@ final class PowerPriceDataService {
         }
 
         var collected: [PowerPrice] = []
-        var providerInstance: PowerPriceAPIProtocol? = nil
-
+        
         var currentMonth = startOfFirstMonth
         while currentMonth <= end {
             let comps = calendar.dateComponents([.year, .month], from: currentMonth)
@@ -173,13 +179,6 @@ final class PowerPriceDataService {
                     collected.append(contentsOf: cached)
                 } else {
                     // Need to fetch from provider for this month
-                    if providerInstance == nil {
-                        guard let providerType = findProviderType(named: serviceName) else {
-                            throw EnergyDataError.serviceClassNotFound(serviceName)
-                        }
-                        providerInstance = providerType.init()
-                    }
-                    
                     // Determine month range for provider call
                     guard let startOfMonth = calendar.date(from: DateComponents(year: year, month: month, day: 1)) else {
                         throw EnergyDataError.invalidData("Cannot determine start of month")
@@ -188,7 +187,8 @@ final class PowerPriceDataService {
                         throw EnergyDataError.invalidData("Cannot determine start of next month")
                     }
                     
-                    let fetchedPrices = try await providerInstance!.fetchPowerPrices(from: startOfMonth, to: startOfNextMonth, for: region != nil ? [region!] : nil, includingVAT: UserSettings.shared.displayGrossPrices)
+                    let providerInstance: PowerPriceAPIProtocol = providerType.init()
+                    let fetchedPrices = try await providerInstance.fetchPowerPrices(from: startOfMonth, to: startOfNextMonth, for: region != nil ? [region!] : nil, includingVAT: UserSettings.shared.displayGrossPrices)
                     collected.append(contentsOf: fetchedPrices)
                     
                     // Try to write back to remote; if it fails, write local cache
@@ -212,10 +212,12 @@ final class PowerPriceDataService {
     }
 
     private func findMatchingPrice(in prices: [PowerPrice], for time: Date, region: String?) -> PowerPrice? {
-        let calendar = Calendar.current
-        // Match using timeLocal. Match by hour granularity.
+        // Compare the absolute UTC instant while interpreting calendar components in the
+        // provider's timezone. A Date itself does not carry a timezone.
         for price in prices where (region == nil || price.region == region) {
-            if calendar.isDate(price.timeLocal, equalTo: time, toGranularity: price.granularity.granularity) {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = price.timeZone
+            if calendar.isDate(price.timeUTC, equalTo: time, toGranularity: price.granularity.granularity) {
                 return price
             }
         }
@@ -256,8 +258,8 @@ final class PowerPriceDataService {
             result.append(lastBefore)
         }
 
-        // Then include all elements within [start, end]
-        let inRange = sorted.filter { $0.timeUTC >= start && $0.timeUTC <= end }
+        // Then include all elements within [start, end)
+        let inRange = sorted.filter { $0.timeUTC >= start && $0.timeUTC < end }
         result.append(contentsOf: inRange)
 
         return result
@@ -286,8 +288,17 @@ final class PowerPriceDataService {
         decoder.dateDecodingStrategy = .iso8601
         let powerPriceDBRecords = try decoder.decode(PowerPriceDBRecords.self, from: data)
         
-        // Map PowerPriceDBEntry to PowerPrice
-        let powerPrices = try powerPriceDBRecords.records.map({ try PowerPrice(from: $0) })
+        guard let providerType = findProviderType(named: provider) else {
+            throw EnergyDataError.serviceClassNotFound(provider)
+        }
+        guard let providerTimeZone = TimeZone(identifier: providerType.timeZone) else {
+            throw EnergyDataError.invalidData("Invalid timezone identifier: \(providerType.timeZone)")
+        }
+
+        // Map database entries using the provider timezone, not the device timezone.
+        let powerPrices = try powerPriceDBRecords.records.map {
+            try PowerPrice(from: $0, timeZone: providerTimeZone)
+        }
         
         if checkTimePeriodCoverage(powerPrices, for: region, from: from, to: to) {
             return powerPrices
@@ -349,8 +360,13 @@ final class PowerPriceDataService {
         if let firstPrice = sortedPowerPrices.first, let lastPrice = sortedPowerPrices.last {
             let firstPriceTime = firstPrice.timeUTC
             
-            // We need to add the resolution in minutes to the last price depending on its granularity
-            let lastPriceTime = Calendar.current.date(byAdding: .minute, value: lastPrice.granularity.resolutionMinutes, to: lastPrice.timeUTC)!
+            // Advance the final interval using the provider calendar so monthly and DST-sensitive
+            // intervals use calendar semantics instead of a fixed minute count.
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = lastPrice.timeZone
+            guard let lastPriceTime = lastPrice.timeUTC.addingPeriod(lastPrice.granularity, calendar: calendar) else {
+                return false
+            }
             
             // The time of the last price needs to be later or equal than the current time
             if firstPriceTime <= from && to <= lastPriceTime {
@@ -388,9 +404,9 @@ final class PowerPriceDataService {
             queryItems.append(URLQueryItem(name: "filter", value: "time_utc,ge,\(PowerPriceDataService.shared.dateToMysqlDatetime(from))"))
         }
         
-        // Filter entries earlier or equal than to
+        // Filter entries strictly before the exclusive end
         if let to = to {
-            queryItems.append(URLQueryItem(name: "filter", value: "time_utc,le,\(PowerPriceDataService.shared.dateToMysqlDatetime(to))"))
+            queryItems.append(URLQueryItem(name: "filter", value: "time_utc,lt,\(PowerPriceDataService.shared.dateToMysqlDatetime(to))"))
         }
         
         return queryItems
@@ -519,7 +535,7 @@ extension PowerPriceDataService.PowerPriceDBEntry {
 }
 
 extension PowerPrice {
-    fileprivate init(from dbEntry: PowerPriceDataService.PowerPriceDBEntry) throws {
+    fileprivate init(from dbEntry: PowerPriceDataService.PowerPriceDBEntry, timeZone: TimeZone) throws {
         guard let date = PowerPriceDataService.shared.mysqlDatetimeToDate(dbEntry.timeUTC) else {
             throw PowerPriceDataService.EnergyDataError.cannotDetermineTime(dbEntry.timeUTC)
         }
@@ -527,9 +543,9 @@ extension PowerPrice {
         self.serviceName = dbEntry.serviceName
         self.region = dbEntry.region
         self.timeUTC = date
-        self.granularity = PowerPriceGranularity(resolutionMinutes: dbEntry.resolutionMinutes) ?? .hour
+        self.granularity = PowerDataGranularity(resolutionMinutes: dbEntry.resolutionMinutes) ?? .hour
         self.pricePerKWh = Cost(amount: dbEntry.priceKwh, currency: dbEntry.currency)
-        self.timeZone = .current
+        self.timeZone = timeZone
     }
 }
 

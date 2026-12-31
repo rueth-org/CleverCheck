@@ -133,36 +133,20 @@ final class UserSettings: ObservableObject {
     @AppStorage("referenceSOC") var referenceSOC: Double = 0.8
     @AppStorage("disableCache") var disableCache: Bool = false
     
-    @AppStorage("useRelatedConsumptions") private var useRelatedConsumptionsRaw: Bool = true {
+    @AppStorage("valueSource") private var valueSourceRaw: String = "automatic" {
         didSet {
             // If AppStorage (UserDefaults) changed externally, reflect the change to the published property
-            if useRelatedConsumptions != useRelatedConsumptionsRaw {
-                useRelatedConsumptions = useRelatedConsumptionsRaw
+            let newValue = HomeConsumption.ValueSource.init(rawValue: valueSourceRaw) ?? .automatic
+            if valueSource != newValue {
+                valueSource = newValue
             }
         }
     }
-    @Published var useRelatedConsumptions: Bool = true {
+    @Published var valueSource: HomeConsumption.ValueSource = .automatic {
         didSet {
             // Sync to AppStorage backing value when changed from code
-            if useRelatedConsumptionsRaw != useRelatedConsumptions {
-                useRelatedConsumptionsRaw = useRelatedConsumptions
-            }
-        }
-    }
-
-    @AppStorage("useCalculatedValues") private var useCalculatedValuesRaw: Bool = true {
-        didSet {
-            // If AppStorage (UserDefaults) changed externally, reflect the change to the published property
-            if useCalculatedValues != useCalculatedValuesRaw {
-                useCalculatedValues = useCalculatedValuesRaw
-            }
-        }
-    }
-    @Published var useCalculatedValues: Bool = true {
-        didSet {
-            // Sync to AppStorage backing value when changed from code
-            if useCalculatedValuesRaw != useCalculatedValues {
-                useCalculatedValuesRaw = useCalculatedValues
+            if valueSourceRaw != valueSource.rawValue {
+                valueSourceRaw = valueSource.rawValue
             }
         }
     }
@@ -280,15 +264,14 @@ final class UserSettings: ObservableObject {
         Date.FormatStyle().year().month(.wide)
     }
     
-    // Constants
-    let elOverblikRefreshTokenAccount = "ElOverblikRefreshToken"
-    
     private init() {
         // Initialize published property from stored string
         preferredCurrencies = preferredCurrenciesRaw.split(separator: ",").map { String($0) }
-
-        // Initialize published property from AppStorage backing value
-        useRelatedConsumptions = useRelatedConsumptionsRaw
+        
+        // Initialize value source from stored string
+        if let stored = HomeConsumption.ValueSource(rawValue: valueSourceRaw) {
+            valueSource = stored
+        }
 
         // Initialize fuelConsumptionUnit from stored AppStorage string
         if let stored = FuelConsumptionUnit(symbol: fuelConsumptionUnitRaw) {

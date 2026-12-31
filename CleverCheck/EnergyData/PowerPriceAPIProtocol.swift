@@ -11,8 +11,9 @@ import Foundation
 protocol PowerPriceAPIProtocol {
     /// Version of the data model used by the provider implementation
     static var currentDataModelVersion: String { get }
-    static var granularity: PowerPriceGranularity { get }
+    static var granularity: PowerDataGranularity { get }
     static var includingVAT: Bool { get }
+    static var timeZone: String { get }
     /// Default initializer requirement so implementations can be instantiated by name
     init()
     var name: String { get }

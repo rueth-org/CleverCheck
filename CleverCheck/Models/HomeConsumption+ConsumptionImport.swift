@@ -17,122 +17,76 @@ extension HomeConsumption {
         case appendIfMissing
     }
     
-    func refreshConsumptions() async throws {
-        guard
-            self.consumptions != nil,
-            let refreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount),
-            !refreshToken.isEmpty
-        else {
-            return
-        }
-        
-        let accessToken = try await ElOverblikAPIClient.shared.accessToken(refreshToken: refreshToken)
-        guard let granularity = self.consumptions?.granularity else {
-            return
-        }
-        try await self.updateConsumptions(
-            accessToken: accessToken,
-            granularity: granularity,
-            mergePolicy: .replaceInRange
-        )
-    }
-
     /// Updates `consumptions` with imported interval values (kWh per interval).
     /// - Parameters:
-    ///   - accessToken: Access token for ElOverblik API.
     ///   - mergePolicy: Merge behavior for existing values.
-    func updateConsumptions(
-        accessToken: String,
-        granularity: PowerConsumptionGranularity,
-        mergePolicy: ConsumptionMergePolicy = .replaceInRange
-    ) async throws {
-        // Ensure we have a metering point ID to work with.
-        guard
-            let consumptions,
-            !consumptions.meteringPointID.isEmpty else {
-            throw ElOverblikAPIClient.APIError.missingMeteringPointID
+    func refreshConsumptions(mergePolicy: ConsumptionMergePolicy) async throws {
+        guard let location = associatedLocation else {
+            throw PowerConsumptionDataService.ConsumptionDataError.missingServiceData
+        }
+
+        guard let serviceName = location.powerConsumptionServiceName,
+              let configuration = location.powerConsumptionConfiguration else {
+            throw PowerConsumptionDataService.ConsumptionDataError.missingServiceData
+        }
+
+        if consumptions == nil {
+            consumptions = .init(
+                serviceName: serviceName,
+                meteringPointID: configuration.meteringPointID,
+                granularity: configuration.granularity,
+                timeZone: configuration.timeZone,
+                consumptionsKWh: [:]
+            )
+        }
+        guard let consumptions else {
+            throw PowerConsumptionDataService.ConsumptionDataError.missingServiceData
         }
         
-        let rangeStart = validFrom
-        
-        // The API only accepts end dates up to the current date, so we limit the range accordingly.
-        let rangeEnd = min(validUntil, Date())
-        
-        // Query the ElOverblik API for the time series data.
-        let result = try await ElOverblikAPIClient.shared.timeSeries(
-            accessToken: accessToken,
-            meteringPoint: consumptions.meteringPointID,
-            from: rangeStart,
-            to: rangeEnd,
-            granularity: granularity
-        )
-        
-        // ElOverblik timestamps use ISO8601, e.g. 2026-12-04T15:58:29Z.
-        let iso8601Formatter = ISO8601DateFormatter()
-        iso8601Formatter.formatOptions = [.withInternetDateTime]
-        
-        // Iterate through timeSeries and periods and import
-        var importedKWh: [Date: Double] = [:]
-        for timeSerie in result.timeSeries {
-            // Get unit.
-            guard
-                let apiValueUnitString = timeSerie.measurementUnitName,
-                let apiValueUnit = UnitEnergy.fromKnownSymbol(apiValueUnitString) else {
-                continue
-            }
+        let now = Date()
+        let rangeEnd = min(validUntil, now)
+        let rangeStart: Date
 
-            for period in timeSerie.periods {
-                // Get the start time and granularity of the period
-                guard
-                    let periodStart = period.timeInterval?.start,
-                    let periodStartDate = iso8601Formatter.date(from: periodStart),
-                    let granularity = PowerConsumptionGranularity(rawValue: period.resolution ?? "")
-                else {
-                    continue
-                }
-
-                // Iterate through the points in the period and import values. The first value (point.position = 1) corresponds to the consumption at periodStart, the second value (point.position = 2) corresponds to periodStart + 1 * granularity, and so on.
-                for point in period.points {
-                    guard
-                        let position = point.position,
-                        let positionDouble = Double(position),
-                        let quantity = point.outQuantity,
-                        let quantityDouble = Double(quantity)
-                    else {
-                        continue
-                    }
-                    let timestamp = periodStartDate.addingTimeInterval((positionDouble - 1) * granularity.seconds)
-                    
-                    // Convert to kWh using Measurement<UnitEnergy>
-                    let measurement = Measurement<UnitEnergy>(value: quantityDouble, unit: apiValueUnit)
-                    let kWhValue = measurement.converted(to: .kilowattHours).value
-                    importedKWh[timestamp] = kWhValue
-                }
+        switch mergePolicy {
+        case .replaceAll, .replaceInRange:
+            rangeStart = validFrom
+        case .appendIfMissing:
+            let expectedDates = consumptionDates(
+                from: validFrom,
+                to: rangeEnd,
+                timeZone: consumptions.timeZone,
+                granularity: consumptions.granularity
+            )
+            guard let firstMissingDate = expectedDates.first(where: { consumptions.consumptionsKWh[$0] == nil }) else {
+                return
             }
+            rangeStart = firstMissingDate
         }
+
+        // Query the API only for the selected range.
+        let result = try await PowerConsumptionDataService.shared.consumptions(for: self, from: rangeStart, to: rangeEnd)
         
-        // Normalize to non-negative values and deterministic key set.
-        let normalizedImported = importedKWh.reduce(into: [Date: Double]()) { partial, entry in
-            partial[entry.key] = max(entry.value, 0.0)
+        // Normalize to non-negative values and keep the internal range half-open: [rangeStart, rangeEnd).
+        let normalizedImported = result.reduce(into: [Date: Double]()) { partial, entry in
+            guard entry.timeUTC >= rangeStart, entry.timeUTC < rangeEnd else { return }
+            partial[entry.timeUTC] = max(entry.consumption.converted(to: .kilowattHours).value, 0.0)
         }
 
         var existing = consumptions
 
-        // Keep granularity in sync with imported data for consistent downstream usage.
-        // If you later support mixed-granularity merges, adjust this behavior.
-        let targetGranularity = consumptions.granularity
-
         switch mergePolicy {
         case .replaceAll:
             existing = .init(
+                serviceName: consumptions.serviceName,
                 meteringPointID: consumptions.meteringPointID,
-                granularity: targetGranularity,
+                granularity: consumptions.granularity,
+                timeZone: consumptions.timeZone,
                 consumptionsKWh: normalizedImported
             )
 
         case .replaceInRange:
             var merged = existing.consumptionsKWh.filter { timestamp, _ in
-                timestamp < rangeStart || timestamp > rangeEnd
+                timestamp < rangeStart || timestamp >= rangeEnd
             }
 
             for (timestamp, value) in normalizedImported {
@@ -140,8 +94,10 @@ extension HomeConsumption {
             }
 
             existing = .init(
+                serviceName: consumptions.serviceName,
                 meteringPointID: consumptions.meteringPointID,
-                granularity: targetGranularity,
+                granularity: consumptions.granularity,
+                timeZone: consumptions.timeZone,
                 consumptionsKWh: merged
             )
 
@@ -152,12 +108,36 @@ extension HomeConsumption {
             }
 
             existing = .init(
+                serviceName: consumptions.serviceName,
                 meteringPointID: consumptions.meteringPointID,
-                granularity: targetGranularity,
+                granularity: consumptions.granularity,
+                timeZone: consumptions.timeZone,
                 consumptionsKWh: merged
             )
         }
 
         self.consumptions = existing
+    }
+
+    private func consumptionDates(
+        from startDate: Date,
+        to endDate: Date,
+        timeZone: TimeZone,
+        granularity: PowerDataGranularity
+    ) -> [Date] {
+        var dates: [Date] = []
+        var date = startDate
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
+        while date < endDate {
+            dates.append(date)
+            guard let nextDate = date.addingPeriod(granularity, calendar: calendar), nextDate > date else {
+                break
+            }
+            date = nextDate
+        }
+
+        return dates
     }
 }

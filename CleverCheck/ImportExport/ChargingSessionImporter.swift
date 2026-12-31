@@ -74,6 +74,8 @@ fileprivate struct ChargingSessionDTO: Codable {
 }
 
 public struct ChargingSessionImporter {
+    private static let defaultImportTimeZone = TimeZone(identifier: "Europe/Copenhagen") ?? TimeZone(secondsFromGMT: 0)!
+
     private static let isoFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -85,8 +87,9 @@ public struct ChargingSessionImporter {
     ///   - data: JSON data representing an array of objects matching the DTO shape.
     ///   - modelContext: the SwiftData ModelContext to insert objects into.
     ///   - assignedCar: (optional) Car to prefer for plan matching or fallback if no plan name is given.
+    ///   - timeZone: Timezone used only for legacy date strings without an offset.
     /// - Returns: an import report summarising the operation.
-    static func importFrom(data: Data, into modelContext: ModelContext, assignedCar: Car? = nil) throws -> ChargingSessionImportReport {
+    static func importFrom(data: Data, into modelContext: ModelContext, assignedCar: Car? = nil, timeZone: TimeZone = defaultImportTimeZone) throws -> ChargingSessionImportReport {
         var report = ChargingSessionImportReport()
 
         let decoder = JSONDecoder()
@@ -100,7 +103,7 @@ public struct ChargingSessionImporter {
 
             for dto in dtos {
                 // parse date
-                guard let date = parseDate(dto.endTime) else {
+                guard let date = parseDate(dto.endTime, timeZone: timeZone) else {
                     report.failed += 1
                     report.errors.append("Invalid date string: \(dto.endTime)")
                     continue
@@ -199,34 +202,38 @@ public struct ChargingSessionImporter {
     }
 
     /// Convenience to import from a local file URL
-    static func importFromFile(url: URL, into modelContext: ModelContext, assignedCar: Car? = nil) throws -> ChargingSessionImportReport {
+    static func importFromFile(url: URL, into modelContext: ModelContext, assignedCar: Car? = nil, timeZone: TimeZone = defaultImportTimeZone) throws -> ChargingSessionImportReport {
         let data = try Data(contentsOf: url)
-        return try importFrom(data: data, into: modelContext, assignedCar: assignedCar)
+        return try importFrom(data: data, into: modelContext, assignedCar: assignedCar, timeZone: timeZone)
     }
 
     // MARK: - Helpers
 
-    static func parseDate(_ string: String) -> Date? {
-        // Try ISO8601 first
-        if let d = isoFormatter.date(from: string) {
-            return d
+    static func parseDate(_ string: String, timeZone: TimeZone = defaultImportTimeZone) -> Date? {
+        // ISO 8601 values with an offset remain absolute instants.
+        if let date = isoFormatter.date(from: string) {
+            return date
         }
-        // fallback to common formats
-        let df = DateFormatter()
-        df.locale = Locale.current
-        df.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
-        if let d = df.date(from: string) {
-            return d
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+
+        // Support legacy values that include an explicit numeric offset.
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssXXXXX"
+        if let date = formatter.date(from: string) {
+            return date
         }
-        // Try without timezone
-        df.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        if let d = df.date(from: string) {
-            return d
+
+        // Interpret timezone-less legacy values in the explicit import timezone.
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        if let date = formatter.date(from: string) {
+            return date
         }
-        
-        // Try European format
-        df.dateFormat = "dd.MM.yyyy"
-        return df.date(from: string)
+
+        formatter.dateFormat = "dd.MM.yyyy"
+        return formatter.date(from: string)
     }
 
     private static func findPlan(named name: String, in plans: [ChargingCostPlan]) -> ChargingCostPlan? {

@@ -11,12 +11,13 @@ import SwiftData
 struct ElOverblikConfigurator: View {
     @Environment(\.modelContext) private var modelContext
 
-    let homeConsumption: HomeConsumption
-    @Binding var accessToken: String?
-    let apiClient = ElOverblikAPIClient.shared
+    let location: Location
+    let apiClient = ElOverblik.shared
 
-    @State private var selectedMeteringPointID: String? = nil
-    @State private var meteringPoints: [ElOverblikAPIClient.MeteringPointDTO] = []
+    @State private var accessToken: String?
+    @State private var refreshTokenInput = ""
+    @State private var selectedMeteringPointID: String?
+    @State private var meteringPoints: [ElOverblik.MeteringPointDTO] = []
 
     @State private var isLoadingMeteringPoints = false
     @State private var isSavingMeteringPoint = false
@@ -27,6 +28,26 @@ struct ElOverblikConfigurator: View {
 
     var body: some View {
         Form {
+            Section("ElOverblik") {
+                SecureField("Paste refresh token", text: $refreshTokenInput)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                Button(hasSavedRefreshToken ? "Replace token" : "Save token") {
+                    saveRefreshToken()
+                }
+                .disabled(refreshTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                if hasSavedRefreshToken {
+                    Button("Remove token", role: .destructive) {
+                        clearRefreshToken()
+                    }
+                    Text("Token saved in iOS Keychain")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section("Metering Point") {
                 if hasSavedRefreshToken {
                     Button("Load metering points") {
@@ -42,7 +63,7 @@ struct ElOverblikConfigurator: View {
                         Picker("Metering Point", selection: $selectedMeteringPointID) {
                             Text("- Select -").tag(nil as String?)
                             ForEach(meteringPoints, id: \.meteringPointId) { point in
-                                Text("\(point.readableDescription)").tag(point.meteringPointId as String?)
+                                Text(point.readableDescription).tag(point.meteringPointId as String?)
                             }
                         }
 
@@ -56,7 +77,7 @@ struct ElOverblikConfigurator: View {
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    Text("Set your ElOverblik refresh token in Settings before selecting a metering point.")
+                    Text("Save your ElOverblik refresh token above before selecting a metering point.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -75,19 +96,51 @@ struct ElOverblikConfigurator: View {
             }
         }
         .onAppear {
-            hasSavedRefreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount) != nil
-            selectedMeteringPointID = homeConsumption.consumptions?.meteringPointID
+            loadRefreshToken()
+            selectedMeteringPointID = location.powerConsumptionConfiguration?.meteringPointID
 
-            // Auto-load metering points when we already have both:
-            // - a saved refresh token
-            // - a previously saved metering point ID
-            let hasSavedMeteringPoint = !(homeConsumption.consumptions?.meteringPointID
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .isEmpty ?? true)
-
-            if hasSavedRefreshToken && hasSavedMeteringPoint {
-                Task { await loadMeteringPoints(preferredMeteringPointID: homeConsumption.consumptions?.meteringPointID) }
+            if hasSavedRefreshToken, let selectedMeteringPointID, !selectedMeteringPointID.isEmpty {
+                Task { await loadMeteringPoints(preferredMeteringPointID: selectedMeteringPointID) }
             }
+        }
+    }
+
+    private func loadRefreshToken() {
+        refreshTokenInput = CredentialsStore.read(account: apiClient.refreshTokenAccount) ?? ""
+        hasSavedRefreshToken = !refreshTokenInput.isEmpty
+    }
+
+    private func saveRefreshToken() {
+        let token = refreshTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else {
+            errorMessage = NSLocalizedString("Refresh token cannot be empty.", comment: "")
+            return
+        }
+
+        do {
+            try CredentialsStore.save(token, account: apiClient.refreshTokenAccount)
+            refreshTokenInput = token
+            hasSavedRefreshToken = true
+            accessToken = nil
+            errorMessage = nil
+            successMessage = NSLocalizedString("ElOverblik refresh token saved.", comment: "")
+        } catch {
+            errorMessage = "\(NSLocalizedString("Failed to save refresh token:", comment: "")) \(error.localizedDescription)"
+        }
+    }
+
+    private func clearRefreshToken() {
+        do {
+            try CredentialsStore.clear(account: apiClient.refreshTokenAccount)
+            refreshTokenInput = ""
+            hasSavedRefreshToken = false
+            accessToken = nil
+            meteringPoints = []
+            selectedMeteringPointID = nil
+            errorMessage = nil
+            successMessage = NSLocalizedString("ElOverblik refresh token removed.", comment: "")
+        } catch {
+            errorMessage = "\(NSLocalizedString("Failed to remove refresh token:", comment: "")) \(error.localizedDescription)"
         }
     }
 
@@ -98,8 +151,8 @@ struct ElOverblikConfigurator: View {
         errorMessage = nil
         successMessage = nil
 
-        guard let refresh = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount), !refresh.isEmpty else {
-            errorMessage = NSLocalizedString("Set your ElOverblik refresh token in Settings first.", comment: "")
+        guard let refresh = CredentialsStore.read(account: apiClient.refreshTokenAccount), !refresh.isEmpty else {
+            errorMessage = NSLocalizedString("Save your ElOverblik refresh token first.", comment: "")
             return
         }
 
@@ -107,29 +160,28 @@ struct ElOverblikConfigurator: View {
             if accessToken == nil {
                 accessToken = try await apiClient.accessToken(refreshToken: refresh)
             }
+            guard let accessToken else {
+                errorMessage = NSLocalizedString("Could not obtain an ElOverblik access token.", comment: "")
+                return
+            }
 
-            let points = try await apiClient.meteringPoints(accessToken: accessToken!)
+            let points = try await apiClient.meteringPoints(accessToken: accessToken)
             meteringPoints = points
 
             let availableIDs = Set(points.map(\.meteringPointId))
-
-            // Priority:
-            // 1) preferred ID (from persisted model)
-            // 2) current selection if still valid
-            // 3) first returned point
             if let preferredMeteringPointID,
-               !preferredMeteringPointID.isEmpty,
                availableIDs.contains(preferredMeteringPointID) {
                 selectedMeteringPointID = preferredMeteringPointID
             } else if let selectedMeteringPointID,
-                      !selectedMeteringPointID.isEmpty,
                       availableIDs.contains(selectedMeteringPointID) {
-                // keep current selection
+                self.selectedMeteringPointID = selectedMeteringPointID
             } else {
                 selectedMeteringPointID = points.first?.meteringPointId
             }
 
-            successMessage = points.isEmpty ? NSLocalizedString("No metering points found.", comment: "") : NSLocalizedString("Metering points loaded.", comment: "")
+            successMessage = points.isEmpty
+                ? NSLocalizedString("No metering points found.", comment: "")
+                : NSLocalizedString("Metering points loaded.", comment: "")
         } catch {
             errorMessage = "\(NSLocalizedString("Failed to load metering points:", comment: "")) \(error.localizedDescription)"
         }
@@ -142,31 +194,37 @@ struct ElOverblikConfigurator: View {
         errorMessage = nil
         successMessage = nil
 
-        guard let selectedMeteringPointID = selectedMeteringPointID, !selectedMeteringPointID.isEmpty else {
+        guard let selectedMeteringPointID, !selectedMeteringPointID.isEmpty else {
             errorMessage = NSLocalizedString("Select a metering point first.", comment: "")
             return
         }
-        
-        // Determine granularity for the selected metering point
-        guard let meteringPointGranularity = meteringPoints.first { $0.meteringPointId == selectedMeteringPointID }?.meterReadingOccurrence else {
+        guard let meteringPointGranularity = meteringPoints.first(where: { $0.meteringPointId == selectedMeteringPointID })?.meterReadingOccurrence else {
             errorMessage = NSLocalizedString("Could not determine granularity for the selected metering point.", comment: "")
             return
         }
-        guard let granularity = PowerConsumptionGranularity(rawValue: meteringPointGranularity) else {
+        guard let granularity = PowerDataGranularity(elOverblikSymbol: meteringPointGranularity) else {
             errorMessage = NSLocalizedString("Invalid granularity for the selected metering point: \(meteringPointGranularity)", comment: "")
             return
         }
+        guard let timeZone = TimeZone(identifier: ElOverblik.timeZone) else {
+            errorMessage = NSLocalizedString("Invalid timezone for the selected metering point: \(ElOverblik.timeZone)", comment: "")
+            return
+        }
 
-        // If consumptions does not exist yet, create a default container.
-        if homeConsumption.consumptions == nil {
-            homeConsumption.consumptions = HomeConsumption.PowerConsumptions(
-                meteringPointID: selectedMeteringPointID,
-                granularity: granularity,
-                consumptionsKWh: [:]
-            )
-        } else {
-            homeConsumption.consumptions?.meteringPointID = selectedMeteringPointID
-            homeConsumption.consumptions?.granularity = granularity
+        let oldConfiguration = location.powerConsumptionConfiguration
+        let configuration = Location.PowerConsumptionConfiguration(
+            meteringPointID: selectedMeteringPointID,
+            granularity: granularity,
+            timeZone: timeZone
+        )
+        location.powerConsumptionServiceName = apiClient.name
+        location.powerConsumptionConfiguration = configuration
+
+        if oldConfiguration?.meteringPointID != configuration.meteringPointID
+            || oldConfiguration?.granularity != configuration.granularity {
+            for homeConsumption in location.associatedHomeConsumptions ?? [] {
+                homeConsumption.consumptions = nil
+            }
         }
 
         do {

@@ -7,65 +7,61 @@
 
 import Foundation
 
-enum PowerConsumptionGranularity: String, Codable {
-    init?(rawValue: String) {
-        switch rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "p1m", "monthly":
-            self = .monthly
-        case "pt15m", "quarterly", "15min", "15m":
-            self = .quarterly
-        case "pt1h", "hourly", "hour":
-            self = .hourly
-        case "andet", "other":
-            self = .other
+extension PowerDataGranularity {
+    init?(elOverblikSymbol: String) {
+        switch elOverblikSymbol.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "p1m":
+            self = .month
+        case "pt15m":
+            self = .quarterHour
+        case "pt1h":
+            self = .hour
         default:
             return nil
         }
     }
     
-    // Keep raw values aligned with the API so persisted values stay stable.
-    case monthly = "P1M"
-    case quarterly = "PT15M"
-    case hourly = "PT1H"
-    case other = "ANDET"
-    
-    // Returns the number of seconds represented by the granularity.
-    var seconds: TimeInterval {
+    var elOverblikSymbol: String {
         switch self {
-        case .monthly:
-            return 30 * 24 * 60 * 60 // Approximate month as 30 days
-        case .quarterly:
-            return 15 * 60 // 15 minutes
-        case .hourly:
-            return 60 * 60 // 1 hour
-        case .other:
-            return 0 // Unknown duration
+        case .quarterHour: return "PT15M"
+        case .hour: return "PT1H"
+        case .day: return "ANDET" // Not defined in API, so we return "ANDET"
+        case .month: return "P1M"
         }
     }
     
-    var aggregation: String {
+    var elOverblikAggregation: String {
         switch self {
-        case .quarterly: return "Quarter"
-        case .hourly: return "Hour"
-        case .monthly: return "Month"
-        case .other: return "Actual"
+        case .quarterHour: return "Quarter"
+        case .hour: return "Hour"
+        case .day: return "Actual" // Not defined in API, so we use the actually available aggregation
+        case .month: return "Month"
         }
     }
 }
 
-struct ElOverblikAPIClient {
-    enum APIError: Error {
-        case emptyRefreshToken
-        case invalidResponse
-        case httpStatus(Int)
-        case decodingFailed
-        case missingMeteringPointID
+final class ElOverblik: PowerConsumptionAPIProtocol {
+    static let currentDataModelVersion: String = "1"
+    static let timeZone: String = "Europe/Copenhagen"
+    var name: String { "ElOverblik" }
+    var websiteURL: URL? { URL(string: "https://www.eloverblik.dk/")! }
+    var apiDocumentationURL: URL? { URL(string: "https://api.eloverblik.dk/customerapi/index.html")! }
+    var supportsHistoricalConsumptions: Bool { true }
+    
+    // The API only supports the current year plus the 5 years before
+    var earliestAvailableDate: Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: Self.timeZone)!
+        let startOfCurrentYear = calendar.date(from: calendar.dateComponents([.year], from: Date()))
+        return startOfCurrentYear.flatMap { calendar.date(byAdding: .year, value: -5, to: $0) }
     }
-
-    static let shared = ElOverblikAPIClient()
-
-    private let base = "https://api.eloverblik.dk/customerapi/api"
-
+    var latestAvailableDate: Date? { nil }
+    var requestURL: URL { URL(string: "https://api.eloverblik.dk/customerapi/api")! }
+    var refreshTokenAccount: String { "ElOverblikRefreshToken" }
+    
+    static let shared = ElOverblik()
+    init() {}
+    
     private struct TokenResponse: Decodable {
         let result: String
     }
@@ -244,19 +240,19 @@ struct ElOverblikAPIClient {
         let (data, response) = try await URLSession.shared.data(for: request)
 
         guard let http = response as? HTTPURLResponse else {
-            throw APIError.invalidResponse
+            throw PowerConsumptionDataService.ConsumptionDataError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw APIError.httpStatus(http.statusCode)
+            throw PowerConsumptionDataService.ConsumptionDataError.httpStatus(http.statusCode)
         }
         return data
     }
 
     func accessToken(refreshToken: String) async throws -> String {
         let token = refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { throw APIError.emptyRefreshToken }
+        guard !token.isEmpty else { throw PowerConsumptionDataService.ConsumptionDataError.emptyRefreshToken }
 
-        var request = URLRequest(url: URL(string: "\(base)/Token")!)
+        var request = URLRequest(url: URL(string: "\(requestURL)/Token")!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
@@ -265,7 +261,7 @@ struct ElOverblikAPIClient {
     }
 
     func meteringPoints(accessToken: String) async throws -> [MeteringPointDTO] {
-        let url = URL(string: "\(base)/MeteringPoints/MeteringPoints?includeAll=false")!
+        let url = URL(string: "\(requestURL)/MeteringPoints/MeteringPoints?includeAll=false")!
         var request = URLRequest(url: url)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -275,25 +271,49 @@ struct ElOverblikAPIClient {
         return decoded.result
     }
 
-    // Dates are calendar dates in Denmark; `to` is exclusive.
-    func timeSeries(
-        accessToken: String,
-        meteringPoint: String,
+    func datesAreValid(start: Date, end: Date) throws {
+        // The API requires distinct calendar dates and does not accept end dates in the future.
+        var calendar = Calendar(identifier: .gregorian)
+        guard let timeZone = TimeZone(identifier: Self.timeZone) else {
+            throw PowerConsumptionDataService.ConsumptionDataError.invalidTimezone
+        }
+        calendar.timeZone = timeZone
+        guard
+            start < end,
+            !calendar.isDate(start, inSameDayAs: end)
+                else {
+            throw PowerConsumptionDataService.ConsumptionDataError.invalidDates
+        }
+    }
+    
+    /// Retrieves the power consumptions for the specified metering point and time range at the granularity supported by the metering point. The returned consumptions are in local time (Copenhagen) and must be converted to UTC for storage.
+    /// - Parameters:
+    ///   - from: The start date of the time range.
+    ///   - to: The end date of the time range.
+    ///   - meteringPoint: The metering point identifier.
+    ///   - requestedGranularity: The requested granularity (quarter-hour, hour, day, month). It needs to match the granularity supported by the metering point.
+    ///   - accessToken: The access token for authentication.
+    /// - Returns: An array of PowerConsumption objects.
+    func fetchPowerConsumptions(
         from: Date,
-        to: Date,
-        granularity: PowerConsumptionGranularity
-    ) async throws -> MarketDocumentDTO {
+        to: Date?,
+        meteringPoint: String,
+        requestedGranularity: PowerDataGranularity,
+        accessToken: String?
+    ) async throws -> [PowerConsumption] {
+        guard let to else { throw PowerConsumptionDataService.ConsumptionDataError.endDateMissing }
+        guard let accessToken else { throw PowerConsumptionDataService.ConsumptionDataError.missingAccessToken }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = TimeZone(identifier: "Europe/Copenhagen")!
+        formatter.timeZone = TimeZone(identifier: Self.timeZone)!
         formatter.dateFormat = "yyyy-MM-dd"
 
         let fromString = formatter.string(from: from)
         let toString = formatter.string(from: to)
-        guard fromString < toString else { throw APIError.invalidResponse }
+        guard fromString < toString else { throw PowerConsumptionDataService.ConsumptionDataError.invalidResponse }
 
-        let url = URL(string: "\(base)/MeterData/GetTimeSeries/\(fromString)/\(toString)/\(granularity.aggregation)")!
+        let url = URL(string: "\(requestURL)/MeterData/GetTimeSeries/\(fromString)/\(toString)/\(requestedGranularity.elOverblikAggregation)")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
@@ -305,8 +325,64 @@ struct ElOverblikAPIClient {
         let data = try await send(request)
         let decoded = try JSONDecoder().decode(TimeSeriesResponseDTO.self, from: data)
         guard let marketDocument = decoded.result.first?.marketDocument else {
-            throw APIError.decodingFailed
+            throw PowerConsumptionDataService.ConsumptionDataError.decodingFailed
         }
-        return marketDocument
+        
+        // Create an array of PowerConsumption
+        // ElOverblik timestamps use ISO8601, e.g. 2026-12-04T15:58:29Z.
+        let iso8601Formatter = ISO8601DateFormatter()
+        iso8601Formatter.formatOptions = [.withInternetDateTime]
+        var result: [PowerConsumption] = []
+        for timeSeries in marketDocument.timeSeries {
+            // Get unit.
+            guard
+                let apiValueUnitString = timeSeries.measurementUnitName,
+                let apiValueUnit = UnitEnergy.fromKnownSymbol(apiValueUnitString) else {
+                continue
+            }
+            for period in timeSeries.periods {
+                // Get the start time and granularity of the period
+                guard
+                    let periodStart = period.timeInterval?.start,
+                    let periodStartDate = iso8601Formatter.date(from: periodStart),
+                    let returnedGranularity = PowerDataGranularity(elOverblikSymbol: period.resolution ?? "")
+                else {
+                    continue
+                }
+
+                // Iterate through the points in the period and import values. The first value (point.position = 1) corresponds to the consumption at periodStart, the second value (point.position = 2) corresponds to periodStart + 1 * returnedGranularity, and so on.
+                for point in period.points {
+                    guard
+                        let position = point.position,
+                        let positionDouble = Double(position),
+                        let quantity = point.outQuantity,
+                        let quantityDouble = Double(quantity)
+                    else {
+                        continue
+                    }
+                    let timestamp = periodStartDate.addingTimeInterval((positionDouble - 1) * Double(returnedGranularity.resolutionMinutes) * 60)
+                    
+                    // The API timestamp contains `Z`, so ISO8601 parsing already returns the UTC instant.
+                    // Keep the Copenhagen timezone as metadata for display and calendar operations.
+                    let timeZone = TimeZone(identifier: Self.timeZone)!
+                    let timeUTC = timestamp
+                    
+                    // Convert to kWh using Measurement<UnitEnergy>
+                    let measurement = Measurement<UnitEnergy>(value: quantityDouble, unit: apiValueUnit)
+                    result.append(PowerConsumption(
+                        serviceName: name,
+                        timeUTC: timeUTC,
+                        timeZone: timeZone,
+                        granularity: returnedGranularity,
+                        consumption: measurement
+                    ))
+                }
+            }
+        }
+        return result.sorted()
+    }
+    
+    class func classString() -> String {
+        return NSStringFromClass(self)
     }
 }

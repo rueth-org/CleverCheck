@@ -5,6 +5,7 @@ import UIKit
 /// without interfering with parent pan/swipe gestures (uses UITapGestureRecognizer).
 struct TapLocationView: UIViewRepresentable {
     var onTapLocation: (CGPoint) -> Void
+    var onLongPressLocation: ((CGPoint) -> Void)? = nil
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView(frame: .zero)
@@ -17,6 +18,14 @@ struct TapLocationView: UIViewRepresentable {
         tap.delegate = context.coordinator
         view.addGestureRecognizer(tap)
 
+        if onLongPressLocation != nil {
+            let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.longPressed(_:)))
+            longPress.minimumPressDuration = 0.5
+            longPress.cancelsTouchesInView = false
+            longPress.delegate = context.coordinator
+            view.addGestureRecognizer(longPress)
+        }
+
         return view
     }
 
@@ -25,14 +34,16 @@ struct TapLocationView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onTapLocation: onTapLocation)
+        Coordinator(onTapLocation: onTapLocation, onLongPressLocation: onLongPressLocation)
     }
 
     class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let onTapLocation: (CGPoint) -> Void
+        let onLongPressLocation: ((CGPoint) -> Void)?
 
-        init(onTapLocation: @escaping (CGPoint) -> Void) {
+        init(onTapLocation: @escaping (CGPoint) -> Void, onLongPressLocation: ((CGPoint) -> Void)?) {
             self.onTapLocation = onTapLocation
+            self.onLongPressLocation = onLongPressLocation
         }
 
         @objc func tapped(_ sender: UITapGestureRecognizer) {
@@ -40,6 +51,12 @@ struct TapLocationView: UIViewRepresentable {
             // directly when the TapLocationView is positioned/sized to the chart plot area.
             let loc = sender.location(in: sender.view)
             onTapLocation(loc)
+        }
+
+        @objc func longPressed(_ sender: UILongPressGestureRecognizer) {
+            guard sender.state == .began else { return }
+            let loc = sender.location(in: sender.view)
+            onLongPressLocation?(loc)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {

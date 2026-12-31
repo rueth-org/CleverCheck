@@ -28,15 +28,11 @@ struct HomeConsumptionEditor: View {
     
     @State private var name: String = ""
     @State private var validFrom: Date = Date.now.startOfMonth
-    @State private var validUntil: Date = Date.now.endOfMonth
+    @State private var validUntil: Date = Date.now.endOfMonth.addingTimeInterval(-1)
     @State private var consumption: Measurement<UnitEnergy> = .init(value: 0.0, unit: .kilowattHours)
     @State private var consumptionType: HomeConsumption.ConsumptionType = .total
-    @State private var defaultToEnteredConsumption: Bool = true
     @State private var comment: String = ""
     
-    @State private var accessToken: String? = nil
-    @State private var hasSavedRefreshToken: Bool = false
-
     @State private var showingChargingSessionPicker: Bool = false
     @State private var showingRefundedChargingSessionPicker: Bool = false
     @State private var showingConsumptionConfig: Bool = false
@@ -54,21 +50,12 @@ struct HomeConsumptionEditor: View {
         homeConsumption?.consumption.unit.symbol ?? UserSettings.shared.energyUnit.symbol
     }
     
-    private var dataFromRelatedSessions: (consumption: Measurement<UnitEnergy>, directCost: Cost, estimatedRealCost: Cost) {
-        homeConsumption?.dataFromRelatedChargingSessions ?? (.init(value: 0.0, unit: UserSettings.shared.energyUnit), .init(amount: 0.0), .init(amount: 0.0))
-    }
-    
-    private var dataFromRelatedRefundedSessions: (consumption: Measurement<UnitEnergy>, directCost: Cost, estimatedRealCost: Cost) {
-        homeConsumption?.dataFromRelatedRefundedChargingSessions ?? (.init(value: 0.0, unit: UserSettings.shared.energyUnit), .init(amount: 0.0), .init(amount: 0.0))
-    }
-    
-    private var elOverblikIsConfigured: Bool {
-        hasSavedRefreshToken
+    private var powerConsumptionIsConfigured: Bool {
+        selectedLocation?.powerConsumptionServiceName != nil
+            && selectedLocation?.powerConsumptionConfiguration != nil
     }
     
     var body: some View {
-        let dataFromRelatedSessions = self.dataFromRelatedSessions
-        let dataFromRelatedRefundedSessions = self.dataFromRelatedRefundedSessions
         Form {
             TextField("Name", text: $name)
             Picker("Type", selection: $consumptionType) {
@@ -91,25 +78,21 @@ struct HomeConsumptionEditor: View {
                     .multilineTextAlignment(.trailing)
                 Text(consumption.unit.symbol)
             }
-            VStack {
-                Toggle("Default to entered consumption", isOn: $defaultToEnteredConsumption)
-                Text("If enabled, the entered consumption will be used for calculation if 'Use related consumption' is enabled in the settings and no related consumptions are found.").font(.caption).italic()
-            }
             
             Section(header: Text("Real-time consumption")) {
                 // Connect to ElOverblik and get the data from the API
                 HStack {
                     Button("Update consumption") {
-                        Task {
-                            if accessToken == nil || accessToken?.isEmpty == true {
-                                await setAccessToken()
+                        if let savedHomeConsumption = homeConsumption {
+                            // Refresh configured external data without delaying the save or navigation.
+                            Task { @MainActor in
+                                await refreshConsumptions(for: savedHomeConsumption, mergePolicy: .replaceAll)
                             }
-                            await updateConsumptionFromElOverblik()
                         }
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(elOverblikIsConfigured ? .blue : .gray)
-                    .disabled(!elOverblikIsConfigured)
+                    .foregroundStyle(powerConsumptionIsConfigured ? .blue : .gray)
+                    .disabled(!powerConsumptionIsConfigured || homeConsumption == nil)
                     
                     Spacer()
                     
@@ -119,15 +102,13 @@ struct HomeConsumptionEditor: View {
                         Image(systemName: "gearshape.fill")
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(selectedLocation == nil ? .gray : .blue)
+                    .disabled(selectedLocation == nil)
                     .sheet(isPresented: $showingConsumptionConfig) {
-                        if let homeConsumption {
-                            ElOverblikConfigurator(
-                                homeConsumption: homeConsumption,
-                                accessToken: $accessToken
-                            )
+                        if let location = selectedLocation {
+                            PowerConsumptionConfigurator(location: location)
                         } else {
-                            Text("Please save your changes before selecting a charging session.")
+                            Text("Select a location before configuring power consumption.")
                                 .italic()
                                 .padding()
                         }
@@ -136,8 +117,9 @@ struct HomeConsumptionEditor: View {
             }
             
             // Related directly linked charging sessions
+            let totalChargingSessionsConsumption = totalConsumption(for: homeConsumption?.chargingSessions)
             HStack {
-                Text("\(homeConsumption?.chargingSessions?.count ?? 0) related charging sessions: \(dataFromRelatedSessions.consumption.formatted())")
+                Text("\(homeConsumption?.chargingSessions?.count ?? 0) related charging sessions: \(totalChargingSessionsConsumption.formatted())")
                 Spacer()
                 if homeConsumption != nil {
                     Button {
@@ -158,8 +140,9 @@ struct HomeConsumptionEditor: View {
             }
             
             // Related charging sessions, where this home consumption is being refunded
+            let totalRefundedChargingSessionsConsumption = totalConsumption(for: homeConsumption?.refundedChargingSessions)
             HStack {
-                Text("\(homeConsumption?.refundedChargingSessions?.count ?? 0) related refunded charging sessions: \(dataFromRelatedRefundedSessions.consumption.formatted())")
+                Text("\(homeConsumption?.refundedChargingSessions?.count ?? 0) related refunded charging sessions: \(totalRefundedChargingSessionsConsumption.formatted())")
                 Spacer()
                 if homeConsumption != nil {
                     Button(action: {
@@ -179,69 +162,18 @@ struct HomeConsumptionEditor: View {
                 }
             }
             
-            HStack {
-                Text("Home consumption")
-                Spacer()
-                let homeConsumption = consumption - dataFromRelatedSessions.consumption - dataFromRelatedRefundedSessions.consumption
-                Text(homeConsumption.formatted())
+            if let homeConsumptionConsumption = homeConsumption?.consumption {
+                let remainingConsumption = homeConsumptionConsumption - totalChargingSessionsConsumption - totalRefundedChargingSessionsConsumption
+                HStack {
+                    Text("Home consumption")
+                    Spacer()
+                    Text(remainingConsumption.formatted())
+                }
             }
             
             // Comments
             TextField("Comments", text: $comment, axis: .vertical)
                 .lineLimit(3)
-            
-            Section(header: Text("Results")) {
-                let totalCost = homeConsumption?.totalCost(
-                    includingVAT: UserSettings.shared.displayGrossPrices,
-                    useRelatedConsumptions: UserSettings.shared.useRelatedConsumptions,
-                    reduceTotalBy: nil,
-                    valueSource: UserSettings.shared.useCalculatedValues ? .calculated : .invoice
-                )
-                HStack {
-                    Text("Home cost")
-                    Spacer()
-                    Text(totalCost?.home.formatted() ?? "-")
-                        .multilineTextAlignment(.trailing)
-                }
-                HStack {
-                    Text("Charging cost")
-                    Spacer()
-                    Text(totalCost?.charging.formatted() ?? "-")
-                        .multilineTextAlignment(.trailing)
-                }
-                if dataFromRelatedSessions.directCost.amount != 0.0 {
-                    HStack {
-                        Text("Direct cost from related charging sessions")
-                        Spacer()
-                        Text(dataFromRelatedSessions.directCost.formatted())
-                            .multilineTextAlignment(.trailing)
-                    }
-                }
-                if dataFromRelatedSessions.estimatedRealCost.amount != 0.0 {
-                    HStack {
-                        Text("Estimated real cost from related charging sessions")
-                        Spacer()
-                        Text(dataFromRelatedSessions.estimatedRealCost.formatted())
-                            .multilineTextAlignment(.trailing)
-                    }
-                }
-                if dataFromRelatedRefundedSessions.directCost.amount != 0.0 {
-                    HStack {
-                        Text("Direct cost from refunded charging sessions")
-                        Spacer()
-                        Text(dataFromRelatedRefundedSessions.directCost.formatted())
-                            .multilineTextAlignment(.trailing)
-                    }
-                }
-                if dataFromRelatedRefundedSessions.estimatedRealCost.amount != 0.0 {
-                    HStack {
-                        Text("Estimated real cost from refunded charging sessions")
-                        Spacer()
-                        Text(dataFromRelatedRefundedSessions.estimatedRealCost.formatted())
-                            .multilineTextAlignment(.trailing)
-                    }
-                }
-            }
             
             Section(header: Text("Price Elements")) {
                 if let homeConsumption {
@@ -319,15 +251,13 @@ struct HomeConsumptionEditor: View {
             }
         }
         .onAppear {
-            hasSavedRefreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount) != nil
             if let homeConsumption {
                 self.name = homeConsumption.name
                 self.validFrom = homeConsumption.validFrom
-                self.validUntil = homeConsumption.validUntil
+                self.validUntil = homeConsumption.validUntil.addingTimeInterval(-1)
                 self.consumption = homeConsumption.consumption
                 self.consumptionType = homeConsumption.consumptionType
                 self.selectedLocation = homeConsumption.associatedLocation
-                self.defaultToEnteredConsumption = homeConsumption.defaultToEnteredConsumption
                 self.comment = homeConsumption.comment
             }
         }
@@ -389,7 +319,6 @@ struct HomeConsumptionEditor: View {
             homeConsumption.consumption = self.consumption
             homeConsumption.consumptionType = self.consumptionType
             homeConsumption.associatedLocation = self.selectedLocation
-            homeConsumption.defaultToEnteredConsumption = self.defaultToEnteredConsumption
             homeConsumption.comment = self.comment
             savedHomeConsumption = homeConsumption
         } else {
@@ -402,7 +331,6 @@ struct HomeConsumptionEditor: View {
                 consumptionType: self.consumptionType
             )
             newHomeConsumption.associatedLocation = self.selectedLocation
-            newHomeConsumption.defaultToEnteredConsumption = self.defaultToEnteredConsumption
             newHomeConsumption.comment = self.comment
             
             modelContext.insert(newHomeConsumption)
@@ -431,7 +359,7 @@ struct HomeConsumptionEditor: View {
     @MainActor
     private func refreshExternalData(for homeConsumption: HomeConsumption) async {
         await refreshPrices(for: homeConsumption)
-        await refreshConsumptions(for: homeConsumption)
+        await refreshConsumptions(for: homeConsumption, mergePolicy: .appendIfMissing)
     }
 
     @MainActor
@@ -445,9 +373,9 @@ struct HomeConsumptionEditor: View {
     }
 
     @MainActor
-    private func refreshConsumptions(for homeConsumption: HomeConsumption) async {
+    private func refreshConsumptions(for homeConsumption: HomeConsumption, mergePolicy: HomeConsumption.ConsumptionMergePolicy) async {
         do {
-            try await homeConsumption.refreshConsumptions()
+            try await homeConsumption.refreshConsumptions(mergePolicy: mergePolicy)
             try modelContext.save()
         } catch {
             debugPrint("Failed to update consumptions for '\(homeConsumption.name)': \(error.localizedDescription)")
@@ -460,59 +388,12 @@ struct HomeConsumptionEditor: View {
         try? modelContext.save()
     }
     
-    private func setAccessToken() async {
-        guard homeConsumption != nil else {
-            activeAlert = SimpleAlert(type: .error(message: "Please save your changes before connecting to ElOverblik."))
-            showingAlert = true
-            return
+    private func totalConsumption(for chargingSessions: [ChargingSession]?) -> Measurement<UnitEnergy> {
+        guard let chargingSessions = chargingSessions else {
+            return Measurement<UnitEnergy>(value: 0.0, unit: .kilowattHours)
         }
-        
-        guard let elOverblikAPIRefreshToken = CredentialsStore.read(account: UserSettings.shared.elOverblikRefreshTokenAccount), !elOverblikAPIRefreshToken.isEmpty else {
-            activeAlert = SimpleAlert(type: .error(message: "No ElOverblik refresh token found."))
-            showingAlert = true
-            return
-        }
-
-        do {
-            accessToken = try await ElOverblikAPIClient.shared.accessToken(refreshToken: elOverblikAPIRefreshToken)
-        } catch {
-            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
-            showingAlert = true
-            return
-        }
-    }
-
-    private func updateConsumptionFromElOverblik() async {
-        guard let homeConsumption else {
-            activeAlert = SimpleAlert(type: .error(message: "Please save your changes before updating consumption."))
-            showingAlert = true
-            return
-        }
-
-        guard let token = accessToken, !token.isEmpty else {
-            activeAlert = SimpleAlert(type: .error(message: "No ElOverblik access token found. Please connect first."))
-            showingAlert = true
-            return
-        }
-        
-        guard let granularity = homeConsumption.consumptions?.granularity else {
-            activeAlert = SimpleAlert(type: .error(message: "No granularity found for this home consumption."))
-            showingAlert = true
-            return
-        }
-        
-        do {
-            try await homeConsumption.updateConsumptions(
-                accessToken: token,
-                granularity: granularity,
-                mergePolicy: .appendIfMissing
-            )
-            
-            // Save
-            try? modelContext.save()
-        } catch {
-            activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
-            showingAlert = true
+        return chargingSessions.reduce(Measurement<UnitEnergy>(value: 0.0, unit: .kilowattHours)) { partialResult, chargingSession in
+            partialResult + chargingSession.chargedEnergy
         }
     }
 }

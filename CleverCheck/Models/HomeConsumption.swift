@@ -13,8 +13,6 @@ final class HomeConsumption: Comparable {
     enum ConsumptionType: String, Codable, CustomStringConvertible, CaseIterable {
         case total = "Total consumption"
         case home = "Home consumption"
-        case homeRefunded = "Refunded home consumption"
-        case homeDiscount = "Discount on home consumption"
         case charging = "Charging"
         case chargingRefunded = "Refunded charging"
         case chargingDiscount = "Discount on charging"
@@ -27,177 +25,234 @@ final class HomeConsumption: Comparable {
     
     /// Switch between value sources. 'Invoice' always uses the values directly entered in the price elements, 'calculated' the seasonal or public values, 'automatic' the calculated ones when available, otherwise from invoice.
     enum ValueSource: String, Codable, CaseIterable {
-        case invoice
-        case calculated
-        case automatic
+        case invoice = "Invoice"
+        case calculated = "Calculated"
+        case automatic = "Automatic"
+        
+        var description: String {
+            NSLocalizedString(self.rawValue, comment: "")
+        }
+        
+        var longDescription: String {
+            switch self {
+            case .invoice:
+                return NSLocalizedString("When using invoiced values, home consumptions and cost are calculated based on the entered values (most probably from an invoice).", comment: "")
+            case .calculated:
+                return NSLocalizedString("When using calculated values, the app tries to get measured values from a public data source (if configured) and processes related charging sessions to calculate home consumption and cost.", comment: "")
+            case .automatic:
+                return NSLocalizedString("When set to 'automatic', the app tries to first calculate and falls back to invoice values.", comment: "")
+            }
+        }
+    }
+    
+    struct CostDTO: Hashable, Codable {
+        var label: String
+        var valueRaw: Double
+        var currency: String
+        var type: PriceElement.PriceElementType
+        var excludeFromSimulation: Bool
+        
+        var value: Cost {
+            get {
+                return Cost(amount: abs(valueRaw), currency: currency)
+            }
+            set {
+                valueRaw = newValue.amount
+                currency = newValue.currency
+            }
+        }
+        
+        func costKWh(for consumptionKWh: Double) -> (label: String, value: Cost) {
+            switch type {
+            case .daily, .once:
+                return (label, value)
+            case .byConsumption(_):
+                return (label, Cost(amount: value.amount * consumptionKWh, currency: value.currency))
+            }
+        }
+    }
+    
+    struct PeriodDTO: Identifiable, Comparable, GraphItem {
+        let id = UUID()
+        let date: Date
+        let granularity: PowerDataGranularity
+        let timeZone: TimeZone
+        let consumptionKWh: Double
+        let costElements: [CostDTO]
+        let consumptionType: ConsumptionType
+        
+        var legendLabel: String {
+            consumptionType.rawValue
+        }
+        
+        var displayColor: DisplayColor {
+            consumptionType.color()
+        }
+        
+        var displayKey: String {
+            granularity.format(date: date, timeZone: timeZone)
+        }
+        
+        var groupingKey: String {
+            UserSettings.shared.groupingDateFormatter.string(from: date)
+        }
+        
+        var consumption: Measurement<UnitEnergy> {
+            Measurement(value: consumptionKWh, unit: .kilowattHours)
+        }
+        
+        var cost: [(label: String, value: Cost)] {
+            costElements.map { $0.costKWh(for: consumptionKWh) }
+        }
+        
+        var totalCost: Cost {
+            cost.reduce(Cost(amount: 0.0, currency: UserSettings.shared.currencyIdentifier)) { partialResult, costElement in
+                let (_, value) = costElement
+                return partialResult + value
+            }
+        }
+        
+        static func < (lhs: PeriodDTO, rhs: PeriodDTO) -> Bool {
+            // Sort first by date and then by consumptionType
+            if lhs.date == rhs.date {
+                return lhs.consumptionType.rawValue < rhs.consumptionType.rawValue
+            } else {
+                return lhs.date < rhs.date
+            }
+        }
+        
+        static func == (lhs: PeriodDTO, rhs: PeriodDTO) -> Bool {
+            lhs.date == rhs.date
+        }
     }
     
     struct PowerPrices: Codable {
         let currency: String
-        let includingVAT: Bool
-        let granularity: PowerPriceGranularity
-        var fixedPrices: [Date: [String: Double]]
-        var variablePrices: [Date: [String: Double]]
-        
-        /// Returns the fixed and variable prices for a given date, considering whether to include VAT or not. If no prices are found for the given date, it returns empty dictionaries and a sum of 0.0.
-        /// - Parameters:
-        ///   - date: The date for which to retrieve the prices.
-        ///   - includingVAT: A boolean indicating whether to include VAT in the returned prices.
-        /// - Returns: A tuple containing the fixed prices, variable prices, and their sum for the given date.
-        func getPrices(for date: Date, includingVAT: Bool) -> (fixed: [String: Double], variable: [String: Double], sum: Double) {
-            var fixed = [String: Double]()
-            let sortedFixedPrices = fixedPrices.sorted { $0.key < $1.key }
-            for (priceDate, prices) in sortedFixedPrices {
-                if date >= priceDate {
-                    // Convert prices if includingVAT is different from the stored prices
-                    fixed = prices.mapValues { priceConsideringVAT(for: $0, includingVAT: includingVAT) }
-                } else {
-                    break
-                }
-            }
-            
-            var variable = [String: Double]()
-            let sortedVariablePrices = variablePrices.sorted { $0.key < $1.key }
-            for (priceDate, prices) in sortedVariablePrices {
-                if date >= priceDate {
-                    // Convert prices if includingVAT is different from the stored prices
-                    variable = prices.mapValues { priceConsideringVAT(for: $0, includingVAT: includingVAT) }
-                } else {
-                    break
-                }
-            }
-            
-            let sum = fixed.values.reduce(0.0, +) + variable.values.reduce(0.0, +)
-            return (fixed: fixed, variable: variable, sum: sum)
+        let pricesIncludeVAT: Bool
+        let granularity: PowerDataGranularity
+        let timeZoneIdentifier: String
+        var prices: [Date: [CostDTO]]? // Dates are expected as UTC
+
+        var timeZone: TimeZone {
+            TimeZone(identifier: timeZoneIdentifier) ?? .current
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case currency, pricesIncludeVAT, granularity, timeZone, timeZoneIdentifier, prices
+        }
+
+        init(
+            currency: String,
+            pricesIncludeVAT: Bool,
+            granularity: PowerDataGranularity,
+            timeZone: TimeZone,
+            prices: [Date: [CostDTO]]?
+        ) {
+            self.currency = currency
+            self.pricesIncludeVAT = pricesIncludeVAT
+            self.granularity = granularity
+            self.timeZoneIdentifier = timeZone.identifier
+            self.prices = prices
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            currency = try container.decode(String.self, forKey: .currency)
+            pricesIncludeVAT = try container.decode(Bool.self, forKey: .pricesIncludeVAT)
+            granularity = try container.decode(PowerDataGranularity.self, forKey: .granularity)
+            timeZoneIdentifier = try container.decodeIfPresent(String.self, forKey: .timeZoneIdentifier) ?? TimeZone.current.identifier
+            prices = try container.decodeIfPresent([Date: [CostDTO]].self, forKey: .prices)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(currency, forKey: .currency)
+            try container.encode(pricesIncludeVAT, forKey: .pricesIncludeVAT)
+            try container.encode(granularity, forKey: .granularity)
+            try container.encode(timeZoneIdentifier, forKey: .timeZone)
+            try container.encodeIfPresent(prices, forKey: .prices)
         }
         
-        /// Returns all fixed and variable prices for all dates, considering whether to include VAT or not. If no prices are found for a given date, it returns empty dictionaries and a sum of 0.0.
-        /// - Parameter includingVAT: A boolean indicating whether to include VAT in the returned prices.
-        /// - Returns: A dictionary mapping dates to tuples containing the fixed prices, variable prices, and their sum.
-        func getAllPrices(includingVAT: Bool) -> [Date: (fixed: [String: Double], variable: [String: Double], sum: Double)] {
-            let sortedDates = Set(fixedPrices.keys).union(variablePrices.keys).sorted()
-            return sortedDates.reduce(into: [:]) { result, date in
-                result[date] = getPrices(for: date, includingVAT: includingVAT)
+        func getPrices(for dateUTC: Date) -> [CostDTO] {
+            guard
+                let prices,
+                let latestDate = prices.keys
+                    .filter({ $0 <= dateUTC })
+                    .max(),
+                let latestPrices = prices[latestDate]
+            else {
+                return []
+            }
+
+            return latestPrices.map { priceConsideringVAT(for: $0) }
+        }
+        
+        func getPriceBlocks(from startUTC: Date, to endUTC: Date) -> [(start: Date, end: Date, sourceStart: Date, sourceEnd: Date, prices: [CostDTO])] {
+            guard let prices, startUTC < endUTC else { return [] }
+
+            let sortedDates = prices.keys.sorted()
+            guard let firstDate = sortedDates.last(where: { $0 <= startUTC }) else { return [] }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+
+            var dates = [firstDate]
+            dates.append(contentsOf: sortedDates.filter { $0 > startUTC && $0 < endUTC })
+
+            return dates.enumerated().compactMap { index, date in
+                guard let priceBlock = prices[date] else { return nil }
+                let sourceEnd = index + 1 < dates.count
+                    ? dates[index + 1]
+                    : (date.addingPeriod(granularity, calendar: calendar) ?? endUTC)
+                let blockStart = max(date, startUTC)
+                let blockEnd = min(sourceEnd, endUTC)
+                guard blockStart < blockEnd, date < sourceEnd else { return nil }
+                return (
+                    start: blockStart,
+                    end: blockEnd,
+                    sourceStart: date,
+                    sourceEnd: sourceEnd,
+                    prices: priceBlock.map { priceConsideringVAT(for: $0) }
+                )
             }
         }
 
         mutating func updatePrices(
-            for homeConsumption: HomeConsumption,
-            resolutionMinutes: Int,
-            validFrom: Date? = nil,
-            validTo: Date? = nil
+            _ priceBlocks: [Date: [CostDTO]],
+            homeConsumptionValidFromUTC: Date,
+            homeConsumptionValidToUTC: Date,
+            from startUTC: Date? = nil,
+            to endUTC: Date? = nil
         ) async throws {
-            let rangeStart = validFrom ?? homeConsumption.validFrom
-            let rangeEnd = validTo ?? homeConsumption.validUntil
+            let rangeStart = startUTC ?? homeConsumptionValidFromUTC
+            let rangeEnd = endUTC ?? homeConsumptionValidToUTC
 
-            let updatedPriceBlocks = try await costPerKWh(
-                for: homeConsumption,
-                startTime: rangeStart,
-                endTime: rangeEnd,
-                resolutionMinutes: resolutionMinutes
-            )
-
-            fixedPrices = fixedPrices.filter { $0.key < rangeStart || $0.key > rangeEnd }
-            variablePrices = variablePrices.filter { $0.key < rangeStart || $0.key > rangeEnd }
-
-            for (timestamp, prices) in updatedPriceBlocks {
-                fixedPrices[timestamp] = prices.fixed.mapValues { convertedAmount(of: $0) }
-                variablePrices[timestamp] = prices.variable.mapValues { convertedAmount(of: $0) }
+            var prices = prices ?? [:]
+            prices = prices.filter { $0.key < rangeStart || $0.key >= rangeEnd }
+            
+            for (timestamp, priceBlock) in priceBlocks {
+                prices[timestamp] = priceBlock
             }
+            self.prices = prices
         }
 
-        func costPerKWh(
-            for homeConsumption: HomeConsumption,
-            startTime: Date,
-            endTime: Date,
-            resolutionMinutes: Int
-        ) async throws -> [Date: (fixed: [String: Cost], variable: [String: Cost])] {
-            guard let location = homeConsumption.associatedLocation else {
-                throw PowerPriceDataService.EnergyDataError.noLocation
-            }
-
-            let totalDuration = homeConsumption.validUntil.timeIntervalSince(homeConsumption.validFrom)
-            guard totalDuration > 0 else {
-                throw PowerPriceDataService.EnergyDataError.cannotDetermineDuration
-            }
-
-            guard let priceElements = homeConsumption.priceElements else {
-                return [:]
-            }
-            let includedPriceElements = priceElements.filter { $0.excludeFromSimulation == false }
-
-            let priceElementsOnce = includedPriceElements.filter {
-                if case .once = $0.type { return true } else { return false }
-            }
-            let priceElementsDaily = includedPriceElements.filter {
-                if case .daily = $0.type { return true } else { return false }
-            }
-            let priceElementsSpecific = includedPriceElements.filter {
-                if case .byConsumption(_) = $0.type { return true } else { return false }
-            }
-
-            let energyDataService = PowerPriceDataService.shared
-            let energyPrices = try await energyDataService.dayAheadPrices(for: location, from: startTime, to: endTime)
-
-            let intervalSeconds = 60 * Double(resolutionMinutes)
-            var currentTime = startTime
-            var result = [Date: (fixed: [String: Cost], variable: [String: Cost])]()
-
-            while currentTime < endTime {
-                var fixedEntries = [String: Cost]()
-
-                let proportion = intervalSeconds / totalDuration
-                for priceElement in priceElementsOnce {
-                    fixedEntries[priceElement.label] = Cost(
-                        amount: priceElement.getConvertedCost(valueSource: .calculated, includingVAT: includingVAT).amount * proportion,
-                        currency: currency
-                    )
-                }
-
-                let dailyProportion = intervalSeconds / 86_400
-                for priceElement in priceElementsDaily {
-                    fixedEntries[priceElement.label] = Cost(
-                        amount: priceElement.getConvertedCost(valueSource: .calculated, includingVAT: includingVAT).amount * dailyProportion,
-                        currency: currency
-                    )
-                }
-
-                var variableEntries = [String: Cost]()
-
-                if let price = energyPrices.first(where: {
-                    $0.timeUTC <= currentTime &&
-                    currentTime < $0.timeUTC.addingTimeInterval(Double($0.granularity.resolutionMinutes) * 60)
-                }) {
-                    variableEntries[NSLocalizedString("Power Price", comment: "")] = price.pricePerKWh.converted(to: currency) ?? price.pricePerKWh
-                } else {
-                    // If there is no energy price for this time, we skip it
-                    currentTime = currentTime.addingTimeInterval(intervalSeconds)
-                    continue
-                }
-
-                let tempEndTime = currentTime.addingTimeInterval(intervalSeconds)
-                for priceElement in priceElementsSpecific {
-                    let seasonalCost = priceElement.getConvertedCost(
-                        valueSource: .calculated,
-                        includingVAT: includingVAT,
-                        startTime: currentTime,
-                        endTime: tempEndTime
-                    )
-                    variableEntries[priceElement.label] = seasonalCost.converted(to: currency) ?? seasonalCost
-                }
-
-                result[currentTime] = (fixed: fixedEntries, variable: variableEntries)
-                currentTime = currentTime.addingTimeInterval(intervalSeconds)
-            }
-
-            return result
-        }
-        
-        private func priceConsideringVAT(for price: Double, includingVAT: Bool) -> Double {
-            if includingVAT && !self.includingVAT {
-                return price * UserSettings.shared.vatRate
-            } else if !includingVAT && self.includingVAT {
-                return price / UserSettings.shared.vatRate
+        private func priceConsideringVAT(for price: CostDTO) -> CostDTO {
+            let includingVAT =  UserSettings.shared.displayGrossPrices
+            if includingVAT && !self.pricesIncludeVAT {
+                return CostDTO(
+                    label: price.label,
+                    valueRaw: price.valueRaw * (1 + UserSettings.shared.vatRate),
+                    currency: price.currency,
+                    type: price.type,
+                    excludeFromSimulation: price.excludeFromSimulation
+                )
+            } else if !includingVAT && self.pricesIncludeVAT {
+                return CostDTO(
+                    label: price.label,
+                    valueRaw: price.valueRaw / (1 + UserSettings.shared.vatRate),
+                    currency: price.currency,
+                    type: price.type,
+                    excludeFromSimulation: price.excludeFromSimulation
+                )
             } else {
                 return price
             }
@@ -209,9 +264,51 @@ final class HomeConsumption: Comparable {
     }
     
     struct PowerConsumptions: Codable {
-        var meteringPointID: String
-        var granularity: PowerConsumptionGranularity
+        let serviceName: String
+        let meteringPointID: String
+        let granularity: PowerDataGranularity
+        let timeZoneIdentifier: String
         var consumptionsKWh: [Date: Double]
+
+        var timeZone: TimeZone {
+            TimeZone(identifier: timeZoneIdentifier) ?? .current
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case serviceName, meteringPointID, granularity, timeZone, timeZoneIdentifier, consumptionsKWh
+        }
+
+        init(
+            serviceName: String,
+            meteringPointID: String,
+            granularity: PowerDataGranularity,
+            timeZone: TimeZone,
+            consumptionsKWh: [Date: Double]
+        ) {
+            self.serviceName = serviceName
+            self.meteringPointID = meteringPointID
+            self.granularity = granularity
+            self.timeZoneIdentifier = timeZone.identifier
+            self.consumptionsKWh = consumptionsKWh
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            serviceName = try container.decode(String.self, forKey: .serviceName)
+            meteringPointID = try container.decode(String.self, forKey: .meteringPointID)
+            granularity = try container.decode(PowerDataGranularity.self, forKey: .granularity)
+            timeZoneIdentifier = try container.decodeIfPresent(String.self, forKey: .timeZoneIdentifier) ?? TimeZone.current.identifier
+            consumptionsKWh = try container.decode([Date: Double].self, forKey: .consumptionsKWh)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(serviceName, forKey: .serviceName)
+            try container.encode(meteringPointID, forKey: .meteringPointID)
+            try container.encode(granularity, forKey: .granularity)
+            try container.encode(timeZoneIdentifier, forKey: .timeZone)
+            try container.encode(consumptionsKWh, forKey: .consumptionsKWh)
+        }
         
         var consumptions: [Date: Measurement<UnitEnergy>] {
             consumptionsKWh.mapValues { Measurement<UnitEnergy>(value: $0, unit: .kilowattHours) }
@@ -231,19 +328,31 @@ final class HomeConsumption: Comparable {
         }
         
         func consumption(from startDate: Date, to endDate: Date) -> Measurement<UnitEnergy> {
-            let sortedDates = consumptionsKWh.keys.sorted()
+            // Sum up all consumptions between startDate and endDate. If a consumption period is longer than the requested period, we will only take the portion that falls within the requested period.
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
             var totalConsumption: Double = 0.0
-            for consumptionDate in sortedDates {
-                if consumptionDate >= startDate && consumptionDate <= endDate {
-                    totalConsumption += consumptionsKWh[consumptionDate] ?? 0.0
+            for (consumptionStart, consumptionValue) in consumptionsKWh {
+                guard let consumptionEnd = consumptionStart.addingPeriod(granularity, calendar: calendar) else { continue }
+                let clippedStart = max(consumptionStart, startDate)
+                let clippedEnd = min(consumptionEnd, endDate)
+                if clippedStart < clippedEnd {
+                    let portion = (clippedEnd.timeIntervalSince(clippedStart) / consumptionEnd.timeIntervalSince(consumptionStart)) * consumptionValue
+                    totalConsumption += portion
                 }
             }
             return .init(value: totalConsumption, unit: .kilowattHours)
         }
         
         func consumption(in monthString: String) -> Measurement<UnitEnergy> {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = timeZone
+            formatter.dateFormat = "yyyy-MM"
+            
             let totalConsumption = consumptionsKWh.filter {
-                monthString == UserSettings.shared.groupingDateFormatter.string(from: $0.key)
+                monthString == formatter.string(from: $0.key)
             }.reduce(0.0) { $0 + $1.value }
             return .init(value: totalConsumption, unit: .kilowattHours)
         }
@@ -258,7 +367,6 @@ final class HomeConsumption: Comparable {
     var associatedLocation: Location?
     var prices: PowerPrices? = nil
     var consumptions: PowerConsumptions? = nil
-    var defaultToEnteredConsumption: Bool = true
     var comment: String = ""
     
     @Relationship(deleteRule: .cascade, inverse: \PriceElement.homeConsumption)
@@ -270,46 +378,6 @@ final class HomeConsumption: Comparable {
     @Relationship(deleteRule: .nullify, inverse: \ChargingSession.relatedRefundingHomeConsumption)
     var refundedChargingSessions: [ChargingSession]?
     
-    var dataFromRelatedChargingSessions: (consumption: Measurement<UnitEnergy>, directCost: Cost, estimatedRealCost: Cost)? {
-        if let chargingSessions, !chargingSessions.isEmpty {
-            // Consumption
-            let consumptions = chargingSessions.compactMap { $0.chargedEnergyKWh }
-            let totalConsumption = consumptions.reduce(0.0, +)
-            
-            // Direct cost
-            let directCost = chargingSessions.compactMap { $0.chargingCost }
-            let totalDirectCost = directCost.reduce(.init(amount: 0.0)) { $0 + $1 }
-            
-            // Estimated real cost
-            let estimatedRealCost = chargingSessions.compactMap { $0.estimatedRealCost }
-            let totalEstimatedRealCost = estimatedRealCost.reduce(.init(amount: 0.0)) { $0 + $1 }
-            
-            return (Measurement<UnitEnergy>(value: totalConsumption, unit: .kilowattHours), totalDirectCost, totalEstimatedRealCost)
-        } else {
-            return nil
-        }
-    }
-    
-    var dataFromRelatedRefundedChargingSessions: (consumption: Measurement<UnitEnergy>, directCost: Cost, estimatedRealCost: Cost)? {
-        if let refundedChargingSessions, !refundedChargingSessions.isEmpty {
-            // Consumption
-            let consumptions = refundedChargingSessions.compactMap { $0.chargedEnergyKWh }
-            let totalConsumption = consumptions.reduce(0.0, +)
-            
-            // Direct cost
-            let directCost = refundedChargingSessions.compactMap { $0.chargingCost }
-            let totalDirectCost = directCost.reduce(.init(amount: 0.0)) { $0 + $1 }
-            
-            // Estimated real cost
-            let estimatedRealCost = refundedChargingSessions.compactMap { $0.estimatedRealCost }
-            let totalEstimatedRealCost = estimatedRealCost.reduce(.init(amount: 0.0)) { $0 + $1 }
-            
-            return (Measurement<UnitEnergy>(value: totalConsumption, unit: .kilowattHours), totalDirectCost, totalEstimatedRealCost)
-        } else {
-            return nil
-        }
-    }
-    
     @Transient var consumption: Measurement<UnitEnergy> {
         get {
             return Measurement<UnitEnergy>(value: consumptionKWh, unit: .kilowattHours)
@@ -317,6 +385,18 @@ final class HomeConsumption: Comparable {
         set {
             consumptionKWh = newValue.converted(to: .kilowattHours).value
         }
+    }
+    
+    var calculateConsumption: Bool {
+        UserSettings.shared.valueSource == .calculated || (UserSettings.shared.valueSource == .automatic && consumptions != nil)
+    }
+    
+    var calculatePrices: Bool {
+        UserSettings.shared.valueSource == .calculated || (UserSettings.shared.valueSource == .automatic && prices != nil)
+    }
+    
+    var calculateData: Bool {
+        calculateConsumption && calculatePrices
     }
     
     var description: String {
@@ -334,13 +414,19 @@ final class HomeConsumption: Comparable {
     
     /// Calculates the number of days covered in each month within the validFrom to validUntil range.
     private var daysPerMonth: [String: Int] {
-        let calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = prices?.timeZone ?? consumptions?.timeZone ?? .current
+        let monthFormatter = DateFormatter()
+        monthFormatter.locale = Locale(identifier: "en_US_POSIX")
+        monthFormatter.calendar = calendar
+        monthFormatter.timeZone = calendar.timeZone
+        monthFormatter.dateFormat = "yyyy-MM"
         
-        // Determine the number of days for each of the covered months, and store them in a dictionary
+        // Determine the number of days in each covered month using the stored data timezone.
         var daysPerMonth: [String: Int] = [:]
         var currentDate = validFrom
-        while currentDate <= validUntil {
-            let monthKey = UserSettings.shared.groupingDateFormatter.string(from: currentDate)
+        while currentDate < validUntil {
+            let monthKey = monthFormatter.string(from: currentDate)
             
             // Determine the start of the month and next month
             let startOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: currentDate))!
@@ -352,11 +438,11 @@ final class HomeConsumption: Comparable {
             let monthStartDate = currentDate > startOfMonth ? currentDate : startOfMonth
             
             // Determine if validUntil is earlier than the last day of the month
-            let monthEndDate = validUntil < endOfMonth ? validUntil : endOfMonth.addingTimeInterval(-1)
+            let monthEndDate = validUntil <= endOfMonth ? validUntil : endOfMonth
             
             // Calculate the number of days in this month portion
             let components = calendar.dateComponents([.day], from: monthStartDate, to: monthEndDate)
-            daysPerMonth[monthKey] = (components.day ?? 0) + 1
+            daysPerMonth[monthKey] = components.day ?? 0
             
             // Move to the next month
             currentDate = endOfMonth
@@ -366,16 +452,12 @@ final class HomeConsumption: Comparable {
     }
     
     private var numberOfDays: Int {
-        let calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = prices?.timeZone ?? consumptions?.timeZone ?? .current
         let startDate = calendar.startOfDay(for: validFrom)
-        let endDate = calendar.startOfDay(for: validUntil)
+        let endDate = calendar.startOfDay(for: validUntil.addingTimeInterval(-1))
         let components = calendar.dateComponents([.day], from: startDate, to: endDate)
         return (components.day ?? 0) + 1
-    }
-    
-    var measuredVsContractualDifference: Measurement<UnitEnergy>? {
-        guard let measured = measuredConsumptionKWh() else { return nil }
-        return Measurement(value: measured - contractualConsumptionKWh(), unit: .kilowattHours)
     }
     
     init(
@@ -398,11 +480,316 @@ final class HomeConsumption: Comparable {
         }
     }
     
-    private func contractualConsumptionKWh() -> Double {
+    //
+    // MARK: - Overall Data Calculations
+    //
+    
+    func data(in timeBox: TimeBox) async throws -> [PeriodDTO] {
+        guard let granularity = await timeBox.selectedResolution.powerDataGranularity else { return [] }
+        let timeBoxStart = await max(timeBox.timePeriod?.start ?? validFrom, validFrom)
+        let timeBoxEnd = await min(timeBox.timePeriod?.end ?? validUntil, validUntil)
+        debugPrint("Time period start: \(String(describing: await timeBox.timePeriod?.start)), end: \(String(describing: await timeBox.timePeriod?.end))")
+        debugPrint("Valid from: \(validFrom), valid until: \(validUntil)")
+        debugPrint("Calculating home consumption data for \(descriptionWithDate) from \(timeBoxStart) to \(timeBoxEnd) with granularity \(granularity)")
+        guard validUntil > validFrom, timeBoxEnd > timeBoxStart else { return [] }
+        
+        func split(
+            _ date: Date,
+            _ timeZone: TimeZone,
+            _ consumption: Measurement<UnitEnergy>,
+            _ charging: Measurement<UnitEnergy>?,
+            _ refundedCharging: Measurement<UnitEnergy>?,
+            _ costElements: [CostDTO]
+        ) -> [PeriodDTO] {
+            let variableCostElements = costElements.filter { $0.type == .byConsumption(energyUnitSymbol: consumption.unit.symbol) }
+            var result = [PeriodDTO]()
+            var homeConsumptionValue = consumption
+            if consumptionType == .total {
+                if let charging {
+                    // We subtract the charging consumption from the home consumption
+                    homeConsumptionValue = homeConsumptionValue - charging
+                    
+                    // We only take over the variable elements multiplied by the charging consumption
+                    result.append(PeriodDTO(
+                        date: date,
+                        granularity: granularity,
+                        timeZone: timeZone,
+                        consumptionKWh: charging.converted(to: .kilowattHours).value,
+                        costElements: variableCostElements,
+                        consumptionType: .charging
+                    ))
+                }
+                
+                if let refundedCharging {
+                    // We subtract the refunded charging consumption from the home consumption
+                    homeConsumptionValue = homeConsumptionValue - refundedCharging
+                    
+                    // We only take over the variable elements multiplied by the refunded charging consumption
+                    result.append(PeriodDTO(
+                        date: date,
+                        granularity: granularity,
+                        timeZone: timeZone,
+                        consumptionKWh: refundedCharging.converted(to: .kilowattHours).value,
+                        costElements: variableCostElements,
+                        consumptionType: .chargingRefunded
+                    ))
+                }
+                
+                // Home consumption is the total minus charging and refunded charging
+                result.append(PeriodDTO(
+                    date: date,
+                    granularity: granularity,
+                    timeZone: timeZone,
+                    consumptionKWh: homeConsumptionValue.converted(to: .kilowattHours).value,
+                    costElements: costElements,
+                    consumptionType: .home
+                ))
+            } else {
+                // For non-total consumption types, we just return the consumption and cost as is
+                result.append(PeriodDTO(
+                    date: date,
+                    granularity: granularity,
+                    timeZone: timeZone,
+                    consumptionKWh: consumption.converted(to: .kilowattHours).value,
+                    costElements: costElements,
+                    consumptionType: consumptionType
+                ))
+            }
+            
+            return result
+        }
+        
+        // Get the related and refunded charging data
+        let relatedChargingData = dataFromRelatedChargingSessions(granularity: granularity)
+        let refundedChargingData = dataFromRelatedRefundedChargingSessions(granularity: granularity)
+        
+        var result = [PeriodDTO]()
+        if calculateData {
+            // We only include values in the result if we have the underlying data to calculate them. If we don't have the underlying data, we will return an empty array.
+            if consumptions != nil, associatedLocation != nil {
+                // Make sure to have the latest prices and consumptions
+                try await refreshPrices()
+                try await refreshConsumptions(mergePolicy: .appendIfMissing)
+                
+                guard let consumptions, let prices else { return [] }
+                
+                struct CostKey: Hashable {
+                    let label: String
+                    let currency: String
+                    let type: PriceElement.PriceElementType
+                    let excludeFromSimulation: Bool
+                }
+
+                func aggregatedCostElements(from startDate: Date, to endDate: Date) -> [CostDTO] {
+                    let bucketConsumption = consumptions.consumption(from: startDate, to: endDate).converted(to: .kilowattHours).value
+                    let priceBlocks = prices.getPriceBlocks(from: startDate, to: endDate)
+                    guard !priceBlocks.isEmpty else { return [] }
+
+                    var fixedAmounts = [CostKey: Double]()
+                    var variableAmounts = [CostKey: Double]()
+                    var templates = [CostKey: CostDTO]()
+                    var order = [CostKey]()
+                    var calendar = Calendar(identifier: .gregorian)
+                    calendar.timeZone = consumptions.timeZone
+                    let consumptionSegments = consumptions.consumptionsKWh.keys.sorted().compactMap { start -> (start: Date, end: Date, value: Double)? in
+                        guard let value = consumptions.consumptionsKWh[start],
+                              let end = start.addingPeriod(consumptions.granularity, calendar: calendar),
+                              start < end else {
+                            return nil
+                        }
+                        return (start, end, value)
+                    }
+                    var segmentIndex = 0
+
+                    func consumptionValue(from startDate: Date, to endDate: Date) -> Double {
+                        while segmentIndex < consumptionSegments.count && consumptionSegments[segmentIndex].end <= startDate {
+                            segmentIndex += 1
+                        }
+
+                        var index = segmentIndex
+                        var total = 0.0
+                        while index < consumptionSegments.count {
+                            let segment = consumptionSegments[index]
+                            guard segment.start < endDate else { break }
+                            let overlapStart = max(startDate, segment.start)
+                            let overlapEnd = min(endDate, segment.end)
+                            if overlapStart < overlapEnd {
+                                let fraction = overlapEnd.timeIntervalSince(overlapStart) / segment.end.timeIntervalSince(segment.start)
+                                total += segment.value * fraction
+                            }
+                            if segment.end <= endDate {
+                                segmentIndex = index + 1
+                            }
+                            index += 1
+                        }
+                        return total
+                    }
+
+                    for block in priceBlocks {
+                        let sourceDuration = block.sourceEnd.timeIntervalSince(block.sourceStart)
+                        let blockDuration = block.end.timeIntervalSince(block.start)
+                        guard sourceDuration > 0, blockDuration > 0 else { continue }
+                        let blockConsumption = consumptionValue(from: block.start, to: block.end)
+                        let timeFraction = blockDuration / sourceDuration
+
+                        for price in block.prices {
+                            let key = CostKey(
+                                label: price.label,
+                                currency: price.currency,
+                                type: price.type,
+                                excludeFromSimulation: price.excludeFromSimulation
+                            )
+                            if templates[key] == nil {
+                                templates[key] = price
+                                order.append(key)
+                            }
+                            switch price.type {
+                            case .once, .daily:
+                                fixedAmounts[key, default: 0] += price.value.amount * timeFraction
+                            case .byConsumption:
+                                variableAmounts[key, default: 0] += price.value.amount * blockConsumption
+                            }
+                        }
+                    }
+
+                    return order.compactMap { key in
+                        guard var price = templates[key] else { return nil }
+                        switch key.type {
+                        case .once, .daily:
+                            price.valueRaw = fixedAmounts[key, default: 0]
+                        case .byConsumption:
+                            price.valueRaw = bucketConsumption > 0 ? variableAmounts[key, default: 0] / bucketConsumption : 0
+                        }
+                        return price
+                    }
+                }
+
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = consumptions.timeZone
+                var currentDate = timeBoxStart
+                while currentDate < timeBoxEnd {
+                    guard let nextDate = currentDate.addingPeriod(granularity, calendar: calendar), nextDate > currentDate else { break }
+                    let bucketEndDate = min(nextDate, timeBoxEnd)
+                    let consumption = consumptions.consumption(from: currentDate, to: bucketEndDate)
+                    let costElements = aggregatedCostElements(from: currentDate, to: bucketEndDate)
+
+                    let split = split(
+                        currentDate,
+                        consumptions.timeZone,
+                        consumption,
+                        relatedChargingData?[currentDate]?.energy,
+                        refundedChargingData?[currentDate]?.energy,
+                        costElements
+                    )
+                    result.append(contentsOf: split)
+                    currentDate = bucketEndDate
+                }
+            }
+        } else {
+            // In the invoice, we only have total values across the entire period from validFrom to validUntil, so we split them across the buckets within the given timeBox.
+            let validDuration = validUntil.timeIntervalSince(validFrom)
+            let selectedDuration = timeBoxEnd.timeIntervalSince(timeBoxStart)
+            let timePortion = selectedDuration / validDuration
+            let totalConsumptionKWh = consumptionKWh * timePortion
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = prices?.timeZone ?? consumptions?.timeZone ?? .current
+
+            var currentDate = timeBoxStart
+            while currentDate < timeBoxEnd {
+                guard let nominalEndDate = currentDate.addingPeriod(granularity, calendar: calendar) else { break }
+                let bucketEndDate = min(nominalEndDate, timeBoxEnd)
+                let bucketDuration = bucketEndDate.timeIntervalSince(currentDate)
+                let bucketPortion = bucketDuration / selectedDuration
+                let bucketConsumptionKWh = totalConsumptionKWh * bucketPortion
+                
+                var bucketCost = [CostDTO]()
+                if let priceElements {
+                    for priceElement in priceElements {
+                        let cost = priceElement.getConvertedCost() // We are in invoice mode, so we take the cost as is, without any further calculations
+                        let valueRaw: Double
+                        switch priceElement.type {
+                        case .daily:
+                            let totalCostInTimePortion = cost.value.amount * Double(numberOfDays) * timePortion
+                            valueRaw = totalCostInTimePortion * bucketPortion
+                        case .once:
+                            let totalCostInTimePortion = cost.value.amount * timePortion
+                            valueRaw = totalCostInTimePortion * bucketPortion
+                        case .byConsumption(_):
+                            valueRaw = cost.value.amount
+                        }
+                        bucketCost.append(CostDTO(
+                            label: priceElement.label,
+                            valueRaw: valueRaw,
+                            currency: cost.value.currency,
+                            type: priceElement.type,
+                            excludeFromSimulation: priceElement.excludeFromSimulation
+                        ))
+                    }
+                }
+                
+                let split = split(
+                    currentDate,
+                    consumptions?.timeZone ?? .current,
+                    Measurement<UnitEnergy>(value: bucketConsumptionKWh, unit: .kilowattHours),
+                    relatedChargingData?[currentDate]?.energy,
+                    refundedChargingData?[currentDate]?.energy,
+                    bucketCost
+                )
+                result.append(contentsOf: split)
+                
+                // Move on
+                currentDate = bucketEndDate
+            }
+        }
+        return result
+    }
+    
+    //
+    // MARK: - Aggregated Data from Related Charging Sessions
+    //
+    
+    func dataFromRelatedChargingSessions(granularity: PowerDataGranularity?) -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
+        if let chargingSessions, !chargingSessions.isEmpty {
+            return getSessionData(chargingSessions, granularity)
+        } else {
+            return nil
+        }
+    }
+    
+    func dataFromRelatedRefundedChargingSessions(granularity: PowerDataGranularity?) -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
+        if let refundedChargingSessions, !refundedChargingSessions.isEmpty {
+            return getSessionData(refundedChargingSessions, granularity)
+        } else {
+            return nil
+        }
+    }
+    
+    private func getSessionData(_ chargingSessions: [ChargingSession], _ granularity: PowerDataGranularity?) -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]? {
+        // Aggregate the data from related charging sessions based on the specified granularity
+        var aggregatedData: [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]
+        aggregatedData = [:]
+        for session in chargingSessions {
+            let sessionData = session.aggregatedData(period: granularity)
+            for (date, data) in sessionData {
+                if let existingData = aggregatedData[date] {
+                    aggregatedData[date] = (energy: existingData.energy + data.energy, cost: existingData.cost + data.cost)
+                } else {
+                    aggregatedData[date] = data
+                }
+            }
+        }
+        return aggregatedData
+    }
+    
+    //
+    // MARK: - Consumption Calculations
+    //
+    
+    private var contractualConsumptionKWh: Double {
         max(consumptionKWh, 0.0)
     }
 
-    private func measuredConsumptionKWh() -> Double? {
+    private var measuredConsumptionKWh: Double? {
         guard let consumptions else { return nil }
         // If `consumptionsKWh` are period amounts, sum is correct.
         // If they are snapshots, adjust logic before enabling this in production.
@@ -413,281 +800,18 @@ final class HomeConsumption: Comparable {
     private func consumptionKWh(for source: ValueSource) -> Double {
         switch source {
         case .invoice:
-            return contractualConsumptionKWh()
+            return contractualConsumptionKWh
         case .calculated:
-            return measuredConsumptionKWh() ?? 0.0
+            return measuredConsumptionKWh ?? 0.0
         case .automatic:
-            return measuredConsumptionKWh() ?? contractualConsumptionKWh()
+            return measuredConsumptionKWh ?? contractualConsumptionKWh
         }
-    }
-    
-    /// Returns the consumption for the home consumption, either using the entered consumption or the consumption from related charging sessions.
-    /// - Parameter useRelatedConsumptions: If true, the consumption from related charging sessions is used instead of the entered consumption. If no related charging sessions are available and defaultToEnteredConsumption is true, the entered consumption is returned, otherwise 0 is returned.
-    /// - Returns: The consumption as a Measurement<UnitEnergy>.
-    private func consumption(useRelatedConsumptions: Bool) -> Measurement<UnitEnergy> {
-        if useRelatedConsumptions {
-            if let dataFromRelatedChargingSessions {
-                return max(dataFromRelatedChargingSessions.consumption, .init(value: 0.0, unit: .kilowattHours)) // Ensure consumption is not negative
-            } else {
-                return defaultToEnteredConsumption ? max(consumption, .init(value: 0.0, unit: .kilowattHours)) : .init(value: 0.0, unit: .kilowattHours)
-            }
-        } else {
-            return max(consumption, .init(value: 0.0, unit: .kilowattHours)) // Ensure consumption is not negative
-        }
-    }
-    
-    private func totalConsumption(
-        useRelatedConsumptions: Bool,
-        valueSource: ValueSource
-    ) -> (home: Measurement<UnitEnergy>, charging: Measurement<UnitEnergy>) {
-        switch consumptionType {
-        case .total:
-            let chargingConsumptionKWh = dataFromRelatedChargingSessions?.consumption.converted(to: .kilowattHours).value ?? 0.0
-            var totalConsumptionKWh: Double
-            switch valueSource {
-            case .invoice:
-                totalConsumptionKWh = contractualConsumptionKWh()
-            case .calculated:
-                totalConsumptionKWh = measuredConsumptionKWh() ?? 0.0
-            case .automatic:
-                totalConsumptionKWh = measuredConsumptionKWh() ?? contractualConsumptionKWh()
-            }
-            let homeConsumptionKWh = max(totalConsumptionKWh - chargingConsumptionKWh, 0.0) // Ensure home consumption is not negative
-            return (home: .init(value: homeConsumptionKWh, unit: .kilowattHours), charging: .init(value: chargingConsumptionKWh, unit: .kilowattHours))
-        case .home, .homeDiscount, .homeRefunded:
-            var totalConsumptionKWh: Double
-            switch valueSource {
-            case .invoice:
-                totalConsumptionKWh = consumption(useRelatedConsumptions: useRelatedConsumptions).converted(to: .kilowattHours).value
-            case .calculated:
-                totalConsumptionKWh = measuredConsumptionKWh() ?? 0.0
-            case .automatic:
-                totalConsumptionKWh = measuredConsumptionKWh() ?? consumption(useRelatedConsumptions: useRelatedConsumptions).converted(to: .kilowattHours).value
-            }
-            return (home: .init(value: totalConsumptionKWh, unit: .kilowattHours), charging: .init(value: 0.0, unit: .kilowattHours))
-        case .charging, .chargingDiscount, .chargingRefunded, .refundingOtherPlan:
-            var totalConsumptionKWh: Double
-            switch valueSource {
-            case .invoice:
-                totalConsumptionKWh = consumption(useRelatedConsumptions: useRelatedConsumptions).converted(to: .kilowattHours).value
-            case .calculated:
-                totalConsumptionKWh = measuredConsumptionKWh() ?? 0.0
-            case .automatic:
-                totalConsumptionKWh = measuredConsumptionKWh() ?? consumption(useRelatedConsumptions: useRelatedConsumptions).converted(to: .kilowattHours).value
-            }
-            return (home: .init(value: 0.0, unit: .kilowattHours), charging: .init(value: totalConsumptionKWh, unit: .kilowattHours))
-        }
-    }
-    
-    func consumptionPerMonth(
-        useRelatedConsumptions: Bool,
-        reduceHomeBy: [String: Measurement<UnitEnergy>]?,
-        valueSource: ValueSource
-    ) -> [String: (home: Measurement<UnitEnergy>, charging: Measurement<UnitEnergy>)] {
-        if valueSource == .invoice || (valueSource == .automatic && measuredConsumptionKWh() == nil) {
-            let totalConsumption = totalConsumption(useRelatedConsumptions: useRelatedConsumptions, valueSource: valueSource)
-            return distributeConsumption(totalConsumption, reduceHomeBy: reduceHomeBy)
-        } else {
-            // Sum up the consumptions for each month from the consumptionsKWh dictionary, considering the reduceTotalBy value.
-            guard let consumptions else { return [:] }
-            var monthlyConsumptions: [String: (home: Measurement<UnitEnergy>, charging: Measurement<UnitEnergy>)] = [:]
-            for (date, consumptionKWh) in consumptions.consumptionsKWh {
-                let monthKey = UserSettings.shared.groupingDateFormatter.string(from: date)
-                
-                // Get the reduced home consumption for this month if available
-                let reduceHomeByKWh = reduceHomeBy?[monthKey]?.converted(to: .kilowattHours).value ?? 0.0
-                
-                let adjustedConsumptionKWh = max(consumptionKWh - reduceHomeByKWh, 0.0) // Ensure consumption is not negative
-                if monthlyConsumptions[monthKey] != nil {
-                    monthlyConsumptions[monthKey]!.home.value += adjustedConsumptionKWh
-                } else {
-                    monthlyConsumptions[monthKey] = (home: .init(value: adjustedConsumptionKWh, unit: .kilowattHours), charging: .init(value: 0.0, unit: .kilowattHours))
-                }
-            }
-            return monthlyConsumptions
-        }
-    }
-    
-    private func distributeConsumption(
-        _ totalConsumption: (home: Measurement<UnitEnergy>, charging: Measurement<UnitEnergy>),
-        reduceHomeBy: [String: Measurement<UnitEnergy>]?
-    ) -> [String: (home: Measurement<UnitEnergy>, charging: Measurement<UnitEnergy>)] {
-        let numberOfDays = self.numberOfDays
-        guard numberOfDays > 0 else {
-            // If no days, return the total consumption as is for the validUntil month
-            let monthKey = UserSettings.shared.groupingDateFormatter.string(from: validUntil)
-            
-            // Get the reduced home consumption for this month if available
-            let reducedHomeConsumption = reduceHomeBy?[monthKey] ?? .init(value: 0.0, unit: .kilowattHours)
-            let adjustedHomeConsumption = max(totalConsumption.home.value - reducedHomeConsumption.value, 0.0) // Ensure home consumption is not negative
-            
-            return [monthKey: (home: Measurement<UnitEnergy>(value: adjustedHomeConsumption, unit: .kilowattHours), charging: Measurement<UnitEnergy>(value: totalConsumption.charging.value, unit: .kilowattHours))]
-        }
-        
-        let homeTotalKWh = totalConsumption.home.converted(to: .kilowattHours).value
-        let chargingTotalKWh = totalConsumption.charging.converted(to: .kilowattHours).value
-        
-        // Determine the number of days for each of the covered months, calculate each month's cost portion, and store them in a dictionary
-        var consumptionPerMonthKWh: [String: (home: Double, charging: Double)] = [:]
-        for (monthKey, daysInMonth) in daysPerMonth {
-            // Determine the share in this month
-            let monthShare = Double(daysInMonth) / Double(numberOfDays)
-            
-            // Reduce the home consumption for this month if available
-            let reducedHomeConsumption = reduceHomeBy?[monthKey] ?? .init(value: 0.0, unit: .kilowattHours)
-            let adjustedHomeConsumption = max(homeTotalKWh * monthShare - reducedHomeConsumption.converted(to: .kilowattHours).value, 0.0) // Ensure home consumption is not negative
-            
-            consumptionPerMonthKWh[monthKey] = (home: adjustedHomeConsumption, charging: chargingTotalKWh * monthShare)
-        }
-        
-        // Normalize the consumptions to ensure they sum up to the total consumption (to avoid rounding issues)
-        let sumOfConsumptions = consumptionPerMonthKWh.values.reduce(0) { $0 + $1.home + $1.charging }
-        
-        // Get the total reduced home consumption across all months
-        let totalReducedHomeConsumption = reduceHomeBy?.values.reduce(0.0) { $0 + $1.converted(to: .kilowattHours).value } ?? 0.0
-        
-        if sumOfConsumptions != homeTotalKWh + chargingTotalKWh - totalReducedHomeConsumption {
-            let difference = (homeTotalKWh + chargingTotalKWh - totalReducedHomeConsumption) - sumOfConsumptions
-            if let firstKey = consumptionPerMonthKWh.keys.first {
-                let homeShare = homeTotalKWh / (homeTotalKWh + chargingTotalKWh - totalReducedHomeConsumption)
-                consumptionPerMonthKWh[firstKey]!.home += difference * homeShare
-                consumptionPerMonthKWh[firstKey]!.charging += difference * (1 - homeShare)
-            }
-        }
-        
-        // Convert the consumptions to Measurement type
-        var consumptionPerMonthWithUnit: [String: (home: Measurement<UnitEnergy>, charging: Measurement<UnitEnergy>)] = [:]
-        for (monthKey, consumption) in consumptionPerMonthKWh {
-            consumptionPerMonthWithUnit[monthKey] = (home: Measurement<UnitEnergy>(value: consumption.home, unit: .kilowattHours), charging: Measurement<UnitEnergy>(value: consumption.charging, unit: .kilowattHours))
-        }
-        return consumptionPerMonthWithUnit
-    }
-    
-    /// Calculates the total cost for the home consumption over its entire duration, adding up all price elements.
-    /// - Parameter includingVAT: Indicates whether to calculate cost without VAT or with VAT. Default is true (including VAT).
-    /// - Parameter useRelatedConsumptions: If true, the consumption from related charging sessions is used instead of the entered consumption. If no charging sessions are availale, the entered consumption is used.
-    /// - Returns: The total cost as Cost.
-    private func cost(
-        includingVAT: Bool = true,
-        useRelatedConsumptions: Bool,
-        reduceTotalBy: [String: Cost],
-        valueSource: ValueSource,
-        startTime: Date? = nil,
-        endTime: Date? = nil
-    ) -> Cost {
-        guard let priceElements else {
-            return .init(amount: 0.0)
-        }
-        
-        let value = priceElements.reduce(0.0) {
-            switch $1.type {
-            case .daily:
-                return $0 + ($1.getConvertedCost(valueSource: valueSource, includingVAT: includingVAT, startTime: startTime, endTime: endTime).amount * Double(numberOfDays))
-            case .once:
-                return $0 + $1.getConvertedCost(valueSource: valueSource, includingVAT: includingVAT, startTime: startTime, endTime: endTime).amount
-            case .byConsumption(let energyUnitSymbol):
-                guard let energyUnit = UnitEnergy.fromKnownSymbol(energyUnitSymbol) else {
-                    fatalError("Unknown energy unit symbol: \(energyUnitSymbol)")
-                }
-                let consumption = consumption(useRelatedConsumptions: useRelatedConsumptions).converted(to: energyUnit).value
-                return $0 + ($1.getConvertedCost(valueSource: valueSource, includingVAT: includingVAT, startTime: startTime, endTime: endTime).amount * consumption)
-            }
-        }
-        
-        // Add up all costs from reduceTotalBy dictionary
-        let totalReduction = reduceTotalBy.values.reduce(0.0) { $0 + ($1.converted(to: UserSettings.shared.currencyIdentifier)?.amount ?? 0.0) }
-        
-        return .init(amount: value + totalReduction) // totalReduction is added as it's a negative value, so we need to add it to subtract if from the total cost
-    }
-    
-    func totalCost(
-        includingVAT: Bool = true,
-        useRelatedConsumptions: Bool,
-        reduceTotalBy: [String: Cost]?,
-        valueSource: ValueSource
-    ) -> (home: Cost, charging: Cost) {
-        let reduceTotalBy = reduceTotalBy ?? [:]
-        switch consumptionType {
-        case .total:
-            let totalCost = cost(includingVAT: includingVAT, useRelatedConsumptions: false, reduceTotalBy: reduceTotalBy, valueSource: valueSource).converted(to: UserSettings.shared.currencyIdentifier)?.amount ?? 0.0
-            guard totalCost > 0 else {
-                // If no total cost, there can't be any monthly cost
-                return (home: .init(amount: 0.0), charging: .init(amount: 0.0))
-            }
-            
-            let totalConsumption = totalConsumption(useRelatedConsumptions: useRelatedConsumptions, valueSource: valueSource)
-            let fullConsumptionKWh = totalConsumption.home.converted(to: .kilowattHours).value + totalConsumption.charging.converted(to: .kilowattHours).value
-            guard fullConsumptionKWh > 0 else {
-                // If no consumption, there can't be any related charging cost
-                return (home: .init(amount: totalCost), charging: .init(amount: 0.0))
-            }
-            
-            let homeShare = totalConsumption.home.value / fullConsumptionKWh
-            return (home: .init(amount: totalCost * homeShare), charging: .init(amount: totalCost * (1 - homeShare)))
-        case .home, .homeDiscount, .homeRefunded:
-            // These are home consumptions, so no charging costs should be included
-            let totalCost = cost(includingVAT: includingVAT, useRelatedConsumptions: useRelatedConsumptions, reduceTotalBy: reduceTotalBy, valueSource: valueSource)
-            return (home: totalCost, charging: .init(amount: 0.0))
-        case .charging, .chargingDiscount, .chargingRefunded, .refundingOtherPlan:
-            // These are charging consumptions, so the full cost should be included as charging cost
-            let totalCost = cost(includingVAT: includingVAT, useRelatedConsumptions: useRelatedConsumptions, reduceTotalBy: reduceTotalBy, valueSource: valueSource)
-            return (home: .init(amount: 0.0), charging: totalCost)
-        }
-    }
-    
-    func costPerMonth(
-        includingVAT: Bool = true,
-        useRelatedConsumptions: Bool,
-        reduceTotalBy: [String: Cost]?,
-        valueSource: ValueSource
-    ) -> [String: (home: Cost, charging: Cost)] {
-        let totalCost = totalCost(includingVAT: includingVAT, useRelatedConsumptions: useRelatedConsumptions, reduceTotalBy: reduceTotalBy, valueSource: valueSource)
-        return distributeCost(totalCost)
-    }
-    
-    private func distributeCost(_ totalCost: (home: Cost, charging: Cost)) -> [String: (home: Cost, charging: Cost)] {
-        let numberOfDays = self.numberOfDays
-        guard numberOfDays > 0 else {
-            // If no days, return the total cost as is for the validUntil month
-            let monthKey = UserSettings.shared.groupingDateFormatter.string(from: validUntil)
-            return [monthKey: totalCost]
-        }
-        
-        // Determine the number of days for each of the covered months, calculate each month's cost portion, and store them in a dictionary
-        var costPerMonth: [String: (home: Double, charging: Double)] = [:]
-        for (monthKey, daysInMonth) in daysPerMonth {
-            // Determine the cost portion in this month
-            let monthShare = Double(daysInMonth) / Double(numberOfDays)
-            costPerMonth[monthKey] = (
-                home: (totalCost.home.converted(to: UserSettings.shared.currencyIdentifier)?.amount ?? 0.0) * monthShare,
-                charging: (totalCost.charging.converted(to: UserSettings.shared.currencyIdentifier)?.amount ?? 0.0) * monthShare
-            )
-        }
-        
-        // Normalize the costs to ensure they sum up to the total cost (to avoid rounding issues)
-        let sumOfCosts = costPerMonth.values.reduce(0) { $0 + $1.home + $1.charging }
-        let totalCostAmount = (totalCost.home.converted(to: UserSettings.shared.currencyIdentifier)?.amount ?? 0.0) + (totalCost.charging.converted(to: UserSettings.shared.currencyIdentifier)?.amount ?? 0.0)
-        if sumOfCosts != totalCostAmount {
-            let difference = totalCostAmount - sumOfCosts
-            if let firstKey = costPerMonth.keys.first {
-                let homeShare = (totalCost.home.converted(to: UserSettings.shared.currencyIdentifier)?.amount ?? 0.0) / totalCostAmount
-                costPerMonth[firstKey]!.home += difference * homeShare
-                costPerMonth[firstKey]!.charging += difference * (1 - homeShare)
-            }
-        }
-        
-        // Convert the costs to Cost type
-        var costPerMonthWithCostType: [String: (home: Cost, charging: Cost)] = [:]
-        for (monthKey, costs) in costPerMonth {
-            costPerMonthWithCostType[monthKey] = (home: .init(amount: costs.home), charging: .init(amount: costs.charging))
-        }
-        return costPerMonthWithCostType
     }
     
     func possibleChargingSessions(ignoreConsumptionType: Bool, modelContext: ModelContext, showRefundedSessions: Bool) -> [ChargingSession]? {
         if let chargingSessions = try? modelContext.fetch(FetchDescriptor<ChargingSession>(
             predicate: #Predicate { session in
-                validFrom <= session.endTime && session.endTime <= validUntil
+                validFrom <= session.endTime && session.endTime < validUntil
             }
         )) {
             if chargingSessions.isEmpty {
@@ -807,9 +931,9 @@ final class HomeConsumption: Comparable {
         return .init(amount: 0.0)
     }
     
-    private func sumOfPriceElements(_ priceElements: [PriceElement], valueSource: ValueSource, startTime: Date? = nil, endTime: Date? = nil) -> Cost {
+    private func sumOfPriceElements(_ priceElements: [PriceElement], valueSource: ValueSource, startTime: Date? = nil, endTime: Date? = nil, timeZone: TimeZone? = nil) -> Cost {
         return .init(
-            amount: priceElements.reduce(0.0) { $0 + $1.getConvertedCost(valueSource: valueSource, includingVAT: UserSettings.shared.displayGrossPrices, startTime: startTime, endTime: endTime).amount }
+            amount: priceElements.reduce(0.0) { $0 + $1.getConvertedCost(startTime: startTime, endTime: endTime, timeZone: timeZone).value.amount }
         )
     }
     

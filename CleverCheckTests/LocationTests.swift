@@ -90,76 +90,43 @@ struct LocationTests {
         // Call the model aggregation directly. The chart view derives these values from Location.Data.
         Location.invalidateCache()
         UserSettings.shared.disableCache = true
-        UserSettings.shared.useCalculatedValues = false
-        UserSettings.shared.useRelatedConsumptions = false
-        let allData = await location.data(
-            in: timeBox,
-            useRelatedConsumption: false,
-            valueSource: UserSettings.shared.useCalculatedValues ? .calculated : .invoice,
-            modelContext: modelContainer.mainContext
-        )
+        UserSettings.shared.valueSource = .invoice
+        let allData = try await location.data(in: timeBox)
         let selectedMonth = UserSettings.shared.groupingDateFormatter.string(from: selectedDate)
         let data = allData.filter { $0.groupingKey == selectedMonth }
 
         func aggregate(_ type: HomeConsumption.ConsumptionType) -> (consumption: Measurement<UnitEnergy>, cost: Cost) {
-            let matchingData = data.filter { $0.dataType == type }
+            let matchingData = data.filter { $0.consumptionType == type }
             let consumption = matchingData.reduce(into: Measurement(value: 0, unit: UserSettings.shared.energyUnit)) {
                 $0 = $0 + $1.consumption
             }
             let cost = matchingData.reduce(into: Cost(amount: 0, currency: UserSettings.shared.currencyIdentifier)) {
-                $0 += $1.cost
+                $0 += $1.totalCost
             }
             return (consumption, cost)
         }
 
-        let totalData = aggregate(.total)
-        let homeData = aggregate(.home)
-        let chargingData = aggregate(.charging)
-        let refundedData = aggregate(.chargingRefunded)
+        func verify(
+            _ label: String,
+            actual: (consumption: Measurement<UnitEnergy>, cost: Cost),
+            expectedConsumption: Double,
+            expectedCost: Cost
+        ) {
+            let actualConsumption = actual.consumption.converted(to: .kilowattHours).value
+            #expect(
+                approxEqual(actualConsumption, expectedConsumption, relTol: 1e-3),
+                "Expected \(label) consumption \(expectedConsumption) kWh, but got \(actualConsumption) kWh"
+            )
+            #expect(
+                actual.cost.isApproximatelyEqual(to: expectedCost, relTol: 1e-3),
+                "Expected \(label) cost \(expectedCost), but got \(actual.cost)"
+            )
+        }
 
-        // Verify total data
-        let calculatedTotalConsumptionKWh = totalData.consumption.converted(to: .kilowattHours).value
-        #expect(
-            approxEqual(calculatedTotalConsumptionKWh, totalConsumptionKWh, relTol: 1e-3),
-            "Expected total consumption \(totalConsumptionKWh) kWh, but got \(calculatedTotalConsumptionKWh) kWh"
-        )
-        #expect(
-            totalData.cost.isApproximatelyEqual(to: totalCost, relTol: 1e-3),
-            "Expected total cost \(totalCost), but got \(totalData.cost)"
-        )
-        
-        // Verify home data
-        let calculatedHomeConsumptionKWh = homeData.consumption.converted(to: .kilowattHours).value
-        #expect(
-            approxEqual(calculatedHomeConsumptionKWh, homeConsumptionKWh, relTol: 1e-3),
-            "Expected home consumption \(homeConsumptionKWh) kWh, but got \(calculatedHomeConsumptionKWh) kWh"
-        )
-        #expect(
-            homeData.cost.isApproximatelyEqual(to: homeCost, relTol: 1e-3),
-            "Expected home cost \(homeCost), but got \(homeData.cost)"
-        )
-        
-        // Verify charging data
-        let calculatedChargingConsumptionKWh = chargingData.consumption.converted(to: .kilowattHours).value
-        #expect(
-            approxEqual(calculatedChargingConsumptionKWh, chargingConsumptionKWh, relTol: 1e-3),
-            "Expected charging consumption \(chargingConsumptionKWh) kWh, but got \(calculatedChargingConsumptionKWh) kWh"
-        )
-        #expect(
-            chargingData.cost.isApproximatelyEqual(to: chargingCost, relTol: 1e-3),
-            "Expected charging cost \(chargingCost), but got \(chargingData.cost)"
-        )
-        
-        // Verify refunded data
-        let calculatedRefundedConsumptionKWh = refundedData.consumption.converted(to: .kilowattHours).value
-        #expect(
-            approxEqual(calculatedRefundedConsumptionKWh, refundedConsumptionKWh, relTol: 1e-3),
-            "Expected refunded consumption \(refundedConsumptionKWh) kWh, but got \(calculatedRefundedConsumptionKWh) kWh"
-        )
-        #expect(
-            refundedData.cost.isApproximatelyEqual(to: refundedCost, relTol: 1e-3),
-            "Expected charging cost \(refundedCost), but got \(refundedData.cost)"
-        )
+        verify("total", actual: aggregate(.total), expectedConsumption: totalConsumptionKWh, expectedCost: totalCost)
+        verify("home", actual: aggregate(.home), expectedConsumption: homeConsumptionKWh, expectedCost: homeCost)
+        verify("charging", actual: aggregate(.charging), expectedConsumption: chargingConsumptionKWh, expectedCost: chargingCost)
+        verify("refunded", actual: aggregate(.chargingRefunded), expectedConsumption: refundedConsumptionKWh, expectedCost: refundedCost)
     }
 }
 

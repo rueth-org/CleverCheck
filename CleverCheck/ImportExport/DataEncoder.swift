@@ -113,6 +113,8 @@ struct DataEncoder {
         var name: String
         var powerPriceServiceName: String?
         var powerPriceRegion: String?
+        var powerConsumptionServiceName: String?
+        var powerConsumptionConfiguration: Location.PowerConsumptionConfiguration?
         var isArchived: Bool
         var associatedHomeConsumptionIds: [UUID]
         var chargerIds: [UUID]
@@ -185,7 +187,7 @@ struct DataEncoder {
 
     struct HomeConsumptionDTO: Codable {
         enum ConsumptionTypeDTO: Codable {
-            case total, home, homeDiscount, homeRefunded, charging, chargingDiscount, chargingRefunded, refundingOtherPlan
+            case total, home, charging, chargingDiscount, chargingRefunded, refundingOtherPlan
         }
         
         var id: UUID
@@ -195,7 +197,6 @@ struct DataEncoder {
         var consumptionKWh: Double
         var consumptionType: ConsumptionTypeDTO
         var associatedLocationId: UUID?
-        var defaultToEnteredConsumption: Bool
         var comment: String
         var priceElementIds: [UUID]
         var chargingSessionIds: [UUID]
@@ -203,7 +204,7 @@ struct DataEncoder {
 
         private enum CodingKeys: String, CodingKey {
             case id, name, validFrom, validUntil, consumptionKWh, consumptionType
-            case associatedLocationId, defaultToEnteredConsumption, comment
+            case associatedLocationId, comment
             case priceElementIds, chargingSessionIds, refundedChargingSessionIds
         }
 
@@ -215,7 +216,6 @@ struct DataEncoder {
             consumptionKWh: Double,
             consumptionType: ConsumptionTypeDTO,
             associatedLocationId: UUID?,
-            defaultToEnteredConsumption: Bool,
             comment: String,
             priceElementIds: [UUID],
             chargingSessionIds: [UUID],
@@ -228,7 +228,6 @@ struct DataEncoder {
             self.consumptionKWh = consumptionKWh
             self.consumptionType = consumptionType
             self.associatedLocationId = associatedLocationId
-            self.defaultToEnteredConsumption = defaultToEnteredConsumption
             self.comment = comment
             self.priceElementIds = priceElementIds
             self.chargingSessionIds = chargingSessionIds
@@ -244,7 +243,6 @@ struct DataEncoder {
             consumptionKWh = try container.decode(Double.self, forKey: .consumptionKWh)
             consumptionType = try container.decode(ConsumptionTypeDTO.self, forKey: .consumptionType)
             associatedLocationId = try container.decodeIfPresent(UUID.self, forKey: .associatedLocationId)
-            defaultToEnteredConsumption = try container.decodeIfPresent(Bool.self, forKey: .defaultToEnteredConsumption) ?? true
             comment = try container.decodeIfPresent(String.self, forKey: .comment) ?? ""
             priceElementIds = try container.decodeIfPresent([UUID].self, forKey: .priceElementIds) ?? []
             chargingSessionIds = try container.decodeIfPresent([UUID].self, forKey: .chargingSessionIds) ?? []
@@ -411,6 +409,8 @@ struct DataEncoder {
                 name: location.name,
                 powerPriceServiceName: location.powerPriceServiceName,
                 powerPriceRegion: location.powerPriceRegion,
+                powerConsumptionServiceName: location.powerConsumptionServiceName,
+                powerConsumptionConfiguration: location.powerConsumptionConfiguration,
                 isArchived: location.isArchived,
                 associatedHomeConsumptionIds: location.associatedHomeConsumptions?.map { $0.id } ?? [],
                 chargerIds: location.chargers?.map { $0.id } ?? []
@@ -498,8 +498,6 @@ struct DataEncoder {
             switch home.consumptionType {
             case .total: consumptionTypeDTO = .total
             case .home: consumptionTypeDTO = .home
-            case .homeDiscount: consumptionTypeDTO = .homeDiscount
-            case .homeRefunded: consumptionTypeDTO = .homeRefunded
             case .charging: consumptionTypeDTO = .charging
             case .chargingDiscount: consumptionTypeDTO = .chargingDiscount
             case .chargingRefunded: consumptionTypeDTO = .chargingRefunded
@@ -514,7 +512,6 @@ struct DataEncoder {
                 consumptionKWh: home.consumptionKWh,
                 consumptionType: consumptionTypeDTO,
                 associatedLocationId: home.associatedLocation?.id,
-                defaultToEnteredConsumption: home.defaultToEnteredConsumption,
                 comment: home.comment,
                 priceElementIds: home.priceElements?.map { $0.id } ?? [],
                 chargingSessionIds: home.chargingSessions?.map { $0.id } ?? [],
