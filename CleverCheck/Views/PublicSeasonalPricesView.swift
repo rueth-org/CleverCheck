@@ -127,7 +127,7 @@ struct PublicSeasonalPricesView: View {
         defer { isLoading = false }
 
         do {
-            prices = try await PowerPriceDataService.shared.seasonalPrices(for: group, at: Date())
+            prices = try await PowerPriceDataService.shared.seasonalPrices(for: group)
                 .sorted { $0.startDate < $1.startDate }
         } catch {
             prices = []

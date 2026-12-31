@@ -79,6 +79,14 @@ final class PowerPriceDataService {
         formatter.timeZone = TimeZone(secondsFromGMT: 0) // Adjust if needed
         return formatter
     }()
+
+    private let mysqlDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
     
     // List of all available energy data providers (classes conforming to PowerPriceAPIProtocol)
     let availableProviders: [PowerPriceAPIProtocol] = [Energinet()]
@@ -372,21 +380,46 @@ final class PowerPriceDataService {
     
     fileprivate struct SeasonalPriceDBEntry: Codable {
         let id: Int
-        let seasonalPriceGroup: SeasonalPriceGroupDBEntry
+        let seasonalPriceGroupID: Int?
+        let seasonalPriceGroup: SeasonalPriceGroupDBEntry?
         let name: String
         let validFrom: String
         let validTo: String
-        let includingVAT: Int
+        let includingVAT: Bool
         let dayPrices: [DayPriceDBEntry]
         
         enum CodingKeys: String, CodingKey {
             case id
+            case seasonalPriceGroupID = "seasonalpricegroup_id"
             case seasonalPriceGroup = "seasonalpricegroup"
             case name
             case validFrom = "valid_from"
             case validTo = "valid_to"
             case includingVAT = "including_vat"
             case dayPrices = "dayprice"
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(Int.self, forKey: .id)
+
+            if let groupID = try? container.decodeIfPresent(Int.self, forKey: .seasonalPriceGroupID) {
+                seasonalPriceGroupID = groupID
+            } else if let group = try? container.decodeIfPresent(SeasonalPriceGroupDBEntry.self, forKey: .seasonalPriceGroupID) {
+                seasonalPriceGroupID = group.id
+            } else {
+                seasonalPriceGroupID = nil
+            }
+
+            seasonalPriceGroup = try container.decodeIfPresent(
+                SeasonalPriceGroupDBEntry.self,
+                forKey: .seasonalPriceGroup
+            )
+            name = try container.decode(String.self, forKey: .name)
+            validFrom = try container.decode(String.self, forKey: .validFrom)
+            validTo = try container.decode(String.self, forKey: .validTo)
+            includingVAT = try container.decode(Bool.self, forKey: .includingVAT)
+            dayPrices = try container.decodeIfPresent([DayPriceDBEntry].self, forKey: .dayPrices) ?? []
         }
     }
     
@@ -437,8 +470,10 @@ final class PowerPriceDataService {
         let seasonalPriceDBRecords = try decoder.decode(SeasonalPriceDBRecords.self, from: data)
         
         return try seasonalPriceDBRecords.records
-            .map { try PublicSeasonalPrice(from: $0) }
-            .filter { $0.groupName == group.name && $0.groupCountryCode == group.countryCode }
+            .filter { record in
+                record.seasonalPriceGroupID == nil || record.seasonalPriceGroupID == group.id
+            }
+            .map { try PublicSeasonalPrice(from: $0, fallbackGroup: group) }
     }
 
     //
@@ -448,6 +483,7 @@ final class PowerPriceDataService {
     // Function to convert MySQL DATETIME string to Swift Date
     fileprivate func mysqlDatetimeToDate(_ datetimeString: String) -> Date? {
         mysqlDatetimeFormatter.date(from: datetimeString)
+            ?? mysqlDateFormatter.date(from: datetimeString)
     }
     
     // Function to convert Swift Date to MySQL DATETIME string
@@ -483,7 +519,10 @@ extension PowerPrice {
 }
 
 extension PublicSeasonalPrice {
-    fileprivate init(from seasonalPrice: PowerPriceDataService.SeasonalPriceDBEntry) throws {
+    fileprivate init(
+        from seasonalPrice: PowerPriceDataService.SeasonalPriceDBEntry,
+        fallbackGroup: PublicSeasonalPriceGroup
+    ) throws {
         guard let validFrom = PowerPriceDataService.shared.mysqlDatetimeToDate(seasonalPrice.validFrom) else {
             throw PowerPriceDataService.EnergyDataError.cannotDetermineTime(seasonalPrice.validFrom)
         }
@@ -493,11 +532,11 @@ extension PublicSeasonalPrice {
         }
         
         self.name = seasonalPrice.name
-        self.groupName = seasonalPrice.seasonalPriceGroup.name
-        self.groupCountryCode = seasonalPrice.seasonalPriceGroup.countrycode
+        self.groupName = seasonalPrice.seasonalPriceGroup?.name ?? fallbackGroup.name
+        self.groupCountryCode = seasonalPrice.seasonalPriceGroup?.countrycode ?? fallbackGroup.countryCode
         self.startDate = validFrom
         self.endDate = validTo
-        self.includingVAT = seasonalPrice.includingVAT != 0
+        self.includingVAT = seasonalPrice.includingVAT
         self.prices = Dictionary(uniqueKeysWithValues: seasonalPrice.dayPrices.map { ($0.validFrom, Cost(amount: $0.amount, currency: $0.currency)) })
     }
 }
