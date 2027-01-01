@@ -17,6 +17,7 @@ struct SeasonalPricesView: View {
     @Environment(\.modelContext) private var modelContext
     @Binding var navigationPath: NavigationPath
     @Binding var selectedSeasonalPrice: SeasonalPrice?
+    let homeConsumption: HomeConsumption?
     @State private var showingAlert = false
     @State private var activeAlert: SimpleAlert?
     
@@ -37,7 +38,12 @@ struct SeasonalPricesView: View {
                             .imageScale(.large)
                             .foregroundStyle(seasonalPrice == selectedSeasonalPrice ? .green : .gray)
                     VStack(alignment: .leading) {
-                        Text("\(seasonalPrice.name)")
+                        HStack {
+                            if let groupName = seasonalPrice.group?.name, !groupName.isEmpty {
+                                Text(groupName)
+                            }
+                            Text(seasonalPrice.name)
+                        }
                         Text("\(seasonalPrice.startDate, format: UserSettings.shared.displayDateFormat) - \(seasonalPrice.endDate, format: UserSettings.shared.displayDateFormat)")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
@@ -88,6 +94,21 @@ struct SeasonalPricesView: View {
             activeAlert.actionButtons()
         } message: { activeAlert in
             activeAlert.message()
+        }
+        .navigationDestination(for: NavigationDestination.self) { destination in
+            switch destination {
+            case .NewPrice:
+                SeasonalPriceEditor(
+                    navigationPath: $navigationPath,
+                    homeConsumption: homeConsumption
+                )
+            case .EditPrice(let seasonalPrice):
+                SeasonalPriceEditor(
+                    navigationPath: $navigationPath,
+                    seasonalPrice: seasonalPrice,
+                    homeConsumption: homeConsumption
+                )
+            }
         }
         .toolbar {
             ToolbarItem(placement: .principal) {

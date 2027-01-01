@@ -386,6 +386,8 @@ final class PowerPriceDataService {
         let validFrom: String
         let validTo: String
         let includingVAT: Bool
+        let currency: String
+        let reference: String
         let dayPrices: [DayPriceDBEntry]
         
         enum CodingKeys: String, CodingKey {
@@ -396,6 +398,8 @@ final class PowerPriceDataService {
             case validFrom = "valid_from"
             case validTo = "valid_to"
             case includingVAT = "including_vat"
+            case currency
+            case reference
             case dayPrices = "dayprice"
         }
 
@@ -403,22 +407,27 @@ final class PowerPriceDataService {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             id = try container.decode(Int.self, forKey: .id)
 
+            let decodedGroupID: Int?
             if let groupID = try? container.decodeIfPresent(Int.self, forKey: .seasonalPriceGroupID) {
-                seasonalPriceGroupID = groupID
+                decodedGroupID = groupID
             } else if let group = try? container.decodeIfPresent(SeasonalPriceGroupDBEntry.self, forKey: .seasonalPriceGroupID) {
-                seasonalPriceGroupID = group.id
+                decodedGroupID = group.id
             } else {
-                seasonalPriceGroupID = nil
+                decodedGroupID = nil
             }
 
-            seasonalPriceGroup = try container.decodeIfPresent(
+            let joinedGroup = try container.decodeIfPresent(
                 SeasonalPriceGroupDBEntry.self,
                 forKey: .seasonalPriceGroup
             )
+            seasonalPriceGroup = joinedGroup
+            seasonalPriceGroupID = decodedGroupID ?? joinedGroup?.id
             name = try container.decode(String.self, forKey: .name)
             validFrom = try container.decode(String.self, forKey: .validFrom)
             validTo = try container.decode(String.self, forKey: .validTo)
             includingVAT = try container.decode(Bool.self, forKey: .includingVAT)
+            currency = try container.decode(String.self, forKey: .currency)
+            reference = try container.decode(String.self, forKey: .reference)
             dayPrices = try container.decodeIfPresent([DayPriceDBEntry].self, forKey: .dayPrices) ?? []
         }
     }
@@ -427,13 +436,11 @@ final class PowerPriceDataService {
         let seasonalPriceId: Int
         let validFrom: Double
         let amount: Double
-        let currency: String
         
         enum CodingKeys: String, CodingKey {
             case seasonalPriceId = "seasonalprice_id"
             case validFrom = "valid_from"
             case amount
-            case currency
         }
     }
     
@@ -537,6 +544,7 @@ extension PublicSeasonalPrice {
         self.startDate = validFrom
         self.endDate = validTo
         self.includingVAT = seasonalPrice.includingVAT
-        self.prices = Dictionary(uniqueKeysWithValues: seasonalPrice.dayPrices.map { ($0.validFrom, Cost(amount: $0.amount, currency: $0.currency)) })
+        self.reference = seasonalPrice.reference
+        self.prices = Dictionary(uniqueKeysWithValues: seasonalPrice.dayPrices.map { ($0.validFrom, Cost(amount: $0.amount, currency: seasonalPrice.currency)) })
     }
 }

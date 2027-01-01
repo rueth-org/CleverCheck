@@ -12,6 +12,7 @@ struct SeasonalPriceEditor: View {
     @Environment(\.modelContext) private var modelContext
     @Binding var navigationPath: NavigationPath
     let seasonalPrice: SeasonalPrice?
+    let homeConsumption: HomeConsumption?
     
     @State var name: String = ""
     @State var group: SeasonalPriceGroup? = nil
@@ -26,11 +27,108 @@ struct SeasonalPriceEditor: View {
     @State private var editedTime: Double? = nil
     @State private var editingHour: Int? = nil
     @State private var editingMinute: Int? = nil
+    @State private var showingPublicSeasonalPricePicker = false
+    @State private var selectedPublicSeasonalPrice: PublicSeasonalPrice?
     
     @Query var seasonalPriceGroups: [SeasonalPriceGroup]
     
     private var isNewSeasonalPrice: Bool {
         seasonalPrice == nil
+    }
+
+    private struct PublicSeasonalPricePicker: View {
+        @Environment(\.dismiss) private var dismiss
+
+        let homeConsumption: HomeConsumption?
+        let onSelect: (PublicSeasonalPrice) -> Void
+
+        @State private var prices: [PublicSeasonalPrice] = []
+        @State private var filterByValidity = true
+        @State private var isLoading = false
+        @State private var errorMessage: String?
+
+        private var filteredPrices: [PublicSeasonalPrice] {
+            guard filterByValidity,
+                  let homeConsumption
+            else {
+                return prices
+            }
+
+            return prices.filter {
+                $0.endDate >= homeConsumption.validFrom &&
+                $0.startDate <= homeConsumption.validUntil
+            }
+        }
+
+        var body: some View {
+            NavigationStack {
+                List {
+                    if homeConsumption != nil {
+                        Toggle("Only show prices valid for home consumption", isOn: $filterByValidity)
+                    }
+
+                    if isLoading {
+                        ProgressView()
+                    } else if filteredPrices.isEmpty {
+                        Text("No public seasonal prices found.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(filteredPrices, id: \.self) { price in
+                            Button {
+                                onSelect(price)
+                                dismiss()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("\(price.groupName) \(price.name)")
+                                        .foregroundStyle(.primary)
+                                    Text("\(price.startDate, format: UserSettings.shared.displayDateFormat) - \(price.endDate, format: UserSettings.shared.displayDateFormat)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Public Seasonal Prices")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            dismiss()
+                        }
+                    }
+                }
+                .task {
+                    await loadPrices()
+                }
+                .alert("Could not load public seasonal prices", isPresented: Binding(
+                    get: { errorMessage != nil },
+                    set: { if !$0 { errorMessage = nil } }
+                )) {
+                    Button("OK", role: .cancel) {
+                        errorMessage = nil
+                    }
+                } message: {
+                    Text(errorMessage ?? "Unknown error")
+                }
+            }
+        }
+
+        @MainActor
+        private func loadPrices() async {
+            isLoading = true
+            defer { isLoading = false }
+
+            do {
+                let groups = try await PowerPriceDataService.shared.seasonalPriceGroups()
+                var loadedPrices: [PublicSeasonalPrice] = []
+                for group in groups {
+                    loadedPrices.append(contentsOf: try await PowerPriceDataService.shared.seasonalPrices(for: group))
+                }
+                prices = loadedPrices.sorted { $0.startDate < $1.startDate }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
     
     private var editorTitle: String {
@@ -44,6 +142,16 @@ struct SeasonalPriceEditor: View {
                 Text("- none -").tag(nil as SeasonalPriceGroup?)
                 ForEach(seasonalPriceGroups, id: \.self) { group in
                     Text(group.name).tag(group)
+                }
+            }
+            if homeConsumption != nil {
+                Button("Select Public Seasonal Price") {
+                    showingPublicSeasonalPricePicker = true
+                }
+                if let selectedPublicSeasonalPrice {
+                    Text("Snapshot from \(selectedPublicSeasonalPrice.groupName) \(selectedPublicSeasonalPrice.name)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
             DatePicker("Start date", selection: $startDate, displayedComponents: .date)
@@ -187,6 +295,17 @@ struct SeasonalPriceEditor: View {
                 prices = seasonalPrice.prices
             }
         }
+        .sheet(isPresented: $showingPublicSeasonalPricePicker) {
+            PublicSeasonalPricePicker(homeConsumption: homeConsumption) { publicPrice in
+                selectedPublicSeasonalPrice = publicPrice
+                name = publicPrice.name
+                startDate = publicPrice.startDate
+                endDate = publicPrice.endDate
+                includingVAT = publicPrice.includingVAT
+                prices = publicPrice.prices
+                showingPublicSeasonalPricePicker = false
+            }
+        }
         .alert(
             activeAlert?.title() ?? "Notice",
             isPresented: $showingAlert,
@@ -200,10 +319,12 @@ struct SeasonalPriceEditor: View {
     
     init(
         navigationPath: Binding<NavigationPath>,
-        seasonalPrice: SeasonalPrice? = nil
+        seasonalPrice: SeasonalPrice? = nil,
+        homeConsumption: HomeConsumption? = nil
     ) {
         self._navigationPath = navigationPath
         self.seasonalPrice = seasonalPrice
+        self.homeConsumption = homeConsumption
     }
     
     private func cancelAndExit() {
@@ -228,10 +349,23 @@ struct SeasonalPriceEditor: View {
             return
         }
         
+        let groupToSave: SeasonalPriceGroup?
+        if let selectedPublicSeasonalPrice {
+            do {
+                groupToSave = try selectedPublicSeasonalPrice.seasonalPriceGroup(context: modelContext)
+            } catch {
+                activeAlert = SimpleAlert(type: .error(message: "Could not create the seasonal price group."))
+                showingAlert = true
+                return
+            }
+        } else {
+            groupToSave = group
+        }
+
         if isNewSeasonalPrice {
             let newSeasonalPrice = SeasonalPrice(
                 name: name,
-                group: group,
+                group: groupToSave,
                 startDate: startDate,
                 endDate: endDate,
                 includingVAT: includingVAT
@@ -244,7 +378,7 @@ struct SeasonalPriceEditor: View {
         } else {
             if let seasonalPrice {
                 seasonalPrice.name = name
-                seasonalPrice.group = group
+                seasonalPrice.group = groupToSave
                 seasonalPrice.startDate = startDate
                 seasonalPrice.endDate = endDate
                 seasonalPrice.includingVAT = includingVAT

@@ -99,7 +99,12 @@ struct PriceElementEditor: View {
                 NavigationLink(value: NavigationDestination.SelectSeasonalPrice) {
                     if let selectedSeasonalPrice {
                         VStack(alignment: .leading) {
-                            Text("\(selectedSeasonalPrice.name)")
+                            HStack {
+                                if let groupName = selectedSeasonalPrice.group?.name, !groupName.isEmpty {
+                                    Text(groupName)
+                                }
+                                Text(selectedSeasonalPrice.name)
+                            }
                             Text("\(selectedSeasonalPrice.startDate, format: UserSettings.shared.displayDateFormat) - \(selectedSeasonalPrice.endDate, format: UserSettings.shared.displayDateFormat)")
                                 .font(.subheadline)
                                 .foregroundColor(.secondary)
@@ -117,7 +122,11 @@ struct PriceElementEditor: View {
         .navigationDestination(for: NavigationDestination.self) { destination in
             switch destination {
             case .SelectSeasonalPrice:
-                SeasonalPricesView(navigationPath: $navigationPath, selectedSeasonalPrice: $selectedSeasonalPrice)
+                SeasonalPricesView(
+                    navigationPath: $navigationPath,
+                    selectedSeasonalPrice: $selectedSeasonalPrice,
+                    homeConsumption: homeConsumption
+                )
             }
         }
         .toolbar {
