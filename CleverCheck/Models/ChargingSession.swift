@@ -153,9 +153,9 @@ final class ChargingSession: Comparable {
     /// Aggregates the charging session data into time buckets based on the specified period (granularity) and returns a dictionary mapping each bucket's start time to the corresponding energy consumed and cost incurred during that bucket.
     /// - Parameters:
     ///   - period: The granularity of the time buckets for aggregation (e.g., minute, quarter, hour, day, month). If nil, the method returns the total energy and cost for the entire charging session, with the month start of the end time as the key.
-    ///   - modelContext: The model context used for any necessary calculations or data fetching.
+    ///   - timeZone: The timezone used to align aggregation buckets.
     /// - Returns: A dictionary mapping each bucket's start time to the corresponding energy consumed and cost incurred during that bucket, or the total energy and cost for the entire charging session, if start time cannot be determined or period is nil.
-    func aggregatedData(period: PowerDataGranularity?) -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] {
+    func aggregatedData(period: PowerDataGranularity?, timeZone: TimeZone) -> [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] {
         var aggregatedData: [Date: (energy: Measurement<UnitEnergy>, cost: Cost)] = [:]
         
         // Resolve the cost used for all buckets once. We only care about direct cost and disregard estimated cost.
@@ -178,7 +178,8 @@ final class ChargingSession: Comparable {
             let energyPerSecond = chargedEnergyKWh / durationSeconds
             
             // Granularity can either be minute, quarter or hour, and each data bucket needs to start at a defined start, e.g., for quarter, it needs to start at 00, 15, 30 or 45 minutes past the hour. For hour, it needs to start at 00 minutes past the hour. For minute, it can start at any second.
-            let calendar = Calendar.current
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
             
             // The aggregation start time could be any value, but we need to align it to the start of the period for the given granularity
             let alignedAggregationStartTime: Date
@@ -254,7 +255,8 @@ final class ChargingSession: Comparable {
             return aggregatedData
         } else {
             // No aggregation period specified or start time is not available, return the total energy and cost for the entire charging session with the start of the month of the end time as key
-            let calendar = Calendar.current
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
             let startOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: endTime)) ?? endTime
             let totalEnergy = Measurement<UnitEnergy>(value: chargedEnergyKWh, unit: .kilowattHours)
             return [startOfMonth: (energy: totalEnergy, cost: costToAggregate ?? Cost(amount: 0.0))]

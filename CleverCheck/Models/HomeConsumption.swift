@@ -777,7 +777,7 @@ final class HomeConsumption: Comparable {
         var aggregatedData: [Date: (energy: Measurement<UnitEnergy>, cost: Cost)]
         aggregatedData = [:]
         for session in chargingSessions {
-            let sessionData = session.aggregatedData(period: granularity)
+            let sessionData = session.aggregatedData(period: granularity, timeZone: consumptions?.timeZone ?? .current)
             for (date, data) in sessionData {
                 if let existingData = aggregatedData[date] {
                     aggregatedData[date] = (energy: existingData.energy + data.energy, cost: existingData.cost + data.cost)
