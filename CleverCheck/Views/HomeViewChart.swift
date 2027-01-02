@@ -35,6 +35,7 @@ struct HomeViewChart: View {
     @State private var showChargingRefundedData: Bool = true
     @State private var showRefundingOtherPlanData: Bool = true
     @State private var data: [PeriodData] = []
+    @State private var isLoading = false
     
     private var filteredHomeData: [PeriodData] {
         // Build a set of allowed types according to the five filter flags.
@@ -77,21 +78,38 @@ struct HomeViewChart: View {
         ]
         
         VStack(spacing: 8) {
-            DotIndicatorScrollView(tabViews: tabViews)
-                // Re-run the async task whenever the selected time box, the
-                // selected location, or the value source changes so the charging cost data updates
-                // correctly when the parent updates either `timeBox` or the `location`.
-                // We include the location's id in the task id so switching locations triggers
-                // the task to re-run and refresh `data`.
-                .task(id: "\(timeBox.selectedResolution)-\(timeBox.selectedDate.timeIntervalSince1970)-\(location.id.uuidString)-\(settings.valueSource.rawValue)") {
-                    selectedPeriodKey = nil
-                    do {
-                        data = try await location.data(in: timeBox)
-                    } catch {
-                        activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
-                        showingAlert = true
-                    }
+            ZStack {
+                DotIndicatorScrollView(tabViews: tabViews)
+                    .blur(radius: isLoading ? 3 : 0)
+                    .opacity(isLoading ? 0.55 : 1)
+                    .allowsHitTesting(!isLoading)
+
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.regular)
+                        .padding(18)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityLabel("Updating chart")
                 }
+            }
+            .animation(.easeInOut(duration: 0.2), value: isLoading)
+            // Re-run the async task whenever the selected time box, the
+            // selected location, or the value source changes so the charging cost data updates
+            // correctly when the parent updates either `timeBox` or the `location`.
+            // We include the location's id in the task id so switching locations triggers
+            // the task to re-run and refresh `data`.
+            .task(id: "\(timeBox.selectedResolution)-\(timeBox.selectedDate.timeIntervalSince1970)-\(location.id.uuidString)-\(settings.valueSource.rawValue)") {
+                isLoading = true
+                defer { isLoading = false }
+
+                selectedPeriodKey = nil
+                do {
+                    data = try await location.data(in: timeBox)
+                } catch {
+                    activeAlert = SimpleAlert(type: .error(message: LocalizedStringKey(error.localizedDescription)))
+                    showingAlert = true
+                }
+            }
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
