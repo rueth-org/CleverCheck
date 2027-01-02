@@ -267,7 +267,7 @@ final class ChargingSession: Comparable {
     
     func estimateRealCost(modelContext: ModelContext) async throws -> (cost: Cost, refundingHomeConsumption: HomeConsumption?) {
         // We need a location
-        guard let location = chargingCostPlan?.charger?.location else {
+        guard chargingCostPlan?.charger?.location != nil else {
             throw PowerPriceDataService.EnergyDataError.noLocation
         }
         
@@ -276,40 +276,34 @@ final class ChargingSession: Comparable {
             throw PowerPriceDataService.EnergyDataError.noRelatedHomeConsumption
         }
         
-        var returnRefundingHomeConsumption: HomeConsumption? = nil
+        var returnRefundingHomeConsumption: HomeConsumption?
         if relatedHomeConsumption.consumptionType == .refundingOtherPlan {
             // If the type is refundingOtherPlan, we need to find the home consumption related to this other plan
             if let relatedRefundingHomeConsumption {
                 relatedHomeConsumption = relatedRefundingHomeConsumption
                 returnRefundingHomeConsumption = relatedRefundingHomeConsumption
-            } else {
-                if let candidates = possibleHomeConsumptions(modelContext: modelContext), candidates.count > 0 {
-                    debugPrint("Found \(candidates.count) candidate home consumptions for refunding plan")
-                    debugPrint(candidates.map { $0.description }.joined(separator: "\n"))
-                    let selectedCandidate: HomeConsumption
-                    if candidates.count == 1 {
-                        selectedCandidate = candidates[0]
-                    } else {
-                        // Filter further by home consumption type .total or .home
-                        let filteredCandidates = candidates.filter { consumption in
-                            consumption.consumptionType == .total || consumption.consumptionType == .home
-                        }
-                        if filteredCandidates.count == 1 {
-                            selectedCandidate = filteredCandidates[0]
-                        } else {
-                            // There are too many candidates, we can't determine which one is the right one, so we throw an error
-                            throw PowerPriceDataService.EnergyDataError.multipleRelatedHomeConsumptions(filteredCandidates.map { $0.description })
-                        }
-                    }
-                    relatedHomeConsumption = selectedCandidate
-                    returnRefundingHomeConsumption = selectedCandidate
+            } else if let candidates = possibleHomeConsumptions(modelContext: modelContext), !candidates.isEmpty {
+                let selectedCandidate: HomeConsumption
+                if candidates.count == 1 {
+                    selectedCandidate = candidates[0]
                 } else {
-                    throw PowerPriceDataService.EnergyDataError.noRelatedRefundingHomeConsumption
+                    let filteredCandidates = candidates.filter { consumption in
+                        consumption.consumptionType == .total || consumption.consumptionType == .home
+                    }
+                    if filteredCandidates.count == 1 {
+                        selectedCandidate = filteredCandidates[0]
+                    } else {
+                        throw PowerPriceDataService.EnergyDataError.multipleRelatedHomeConsumptions(filteredCandidates.map { $0.description })
+                    }
                 }
+                relatedHomeConsumption = selectedCandidate
+                returnRefundingHomeConsumption = selectedCandidate
+            } else {
+                throw PowerPriceDataService.EnergyDataError.noRelatedRefundingHomeConsumption
             }
         }
         
-        // Check if related home consumption is of type .total or .home, everything else does not makes sense
+        // Check if related home consumption is of type .total or .home, everything else does not make sense
         if relatedHomeConsumption.consumptionType != .total && relatedHomeConsumption.consumptionType != .home {
             throw PowerPriceDataService.EnergyDataError.invalidRelatedHomeConsumptionType
         }
@@ -327,45 +321,39 @@ final class ChargingSession: Comparable {
             }
         }
         
-        guard let startTime = startTime else {
+        guard let startTime, endTime > startTime else {
             throw PowerPriceDataService.EnergyDataError.cannotDetermineDuration
         }
         
-        // Calculate the consumed energy per minute
-        let durationMinutes: Double = endTime.timeIntervalSince(startTime) / 60
-        if durationMinutes.isZero {
-            throw PowerPriceDataService.EnergyDataError.cannotDetermineDuration
-        }
-        let energyPerMinute: Double = chargedEnergyKWh / durationMinutes
-        
-        // Use singleton energy data service and retrieve the power price for the time of the charging session
-        let energyDataService = PowerPriceDataService.shared
-        let energyPrices = try await energyDataService.dayAheadPrices(for: location, from: startTime, to: endTime)
-        
-        // Calculate the real cost by multiplying the energy price for each minute with the energy consumed in that minute, and summing up the total cost
-        var totalCost: Cost = .init(amount: 0.0)
-        var currentTime = startTime
-
-        func intervalEnd(for price: PowerPrice) -> Date? {
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = price.timeZone
-            return price.timeUTC.addingPeriod(price.granularity, calendar: calendar)
+        // Refresh the stored prices before calculating from them.
+        try await relatedHomeConsumption.refreshPrices()
+        guard let prices = relatedHomeConsumption.prices else {
+            throw PowerPriceDataService.EnergyDataError.notFound("No stored prices found for home consumption")
         }
         
-        while currentTime < endTime {
-            // Find the energy price for the current time
-            if let price = energyPrices.first(where: {
-                guard let end = intervalEnd(for: $0) else { return false }
-                return $0.timeUTC <= currentTime && currentTime < end
-            }) {
-                // Add the cost for this minute to the total cost
-                let cost = relatedHomeConsumption.simulateCost(of: energyPerMinute, with: price.pricePerKWh, startTime: currentTime, endTime: currentTime.addingTimeInterval(60))
-                    
-                totalCost += cost
-            } else {
-                throw PowerPriceDataService.EnergyDataError.notFound("No energy price found for time \(currentTime)")
-            }
-            currentTime = currentTime.addingTimeInterval(60) // Move to the next minute
+        let priceBlocks = prices.getPriceBlocks(from: startTime, to: endTime)
+        let coveredDuration = priceBlocks.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) }
+        let sessionDuration = endTime.timeIntervalSince(startTime)
+        guard
+            let firstBlock = priceBlocks.first,
+            let lastBlock = priceBlocks.last,
+            firstBlock.start <= startTime,
+            lastBlock.end >= endTime,
+            abs(coveredDuration - sessionDuration) < 0.001
+        else {
+            throw PowerPriceDataService.EnergyDataError.notFound("No stored price found for the charging session")
+        }
+        
+        let energyPerSecond = chargedEnergyKWh / endTime.timeIntervalSince(startTime)
+        let totalCost = priceBlocks.reduce(Cost(amount: 0.0)) { partialResult, block in
+            let blockEnergy = energyPerSecond * block.end.timeIntervalSince(block.start)
+            let blockCost = block.prices
+                .filter { price in
+                    if case .byConsumption = price.type { return true }
+                    return false
+                }
+                .reduce(Cost(amount: 0.0)) { $0 + $1.costKWh(for: blockEnergy).value }
+            return partialResult + blockCost
         }
         
         return (cost: totalCost, refundingHomeConsumption: returnRefundingHomeConsumption)

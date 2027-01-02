@@ -14,8 +14,13 @@ extension HomeConsumption {
     ///   - endTime: The end date of the time range for which to calculate the cost per kWh.
     ///   - resolutionMinutes: The resolution in minutes for which to calculate the cost per kWh.
     /// - Returns: A dictionary mapping each date to a tuple containing the fixed and variable costs.
-    func costPerKWh(startTime: Date, endTime: Date, resolutionMinutes: Int) async throws -> [Date: [CostDTO]] {
-        guard let prices else {
+    func costPerKWh(
+        startTime: Date,
+        endTime: Date,
+        resolutionMinutes: Int,
+        priceConfiguration: HomeConsumption.PowerPrices? = nil
+    ) async throws -> [Date: [CostDTO]] {
+        guard let prices = priceConfiguration ?? self.prices else {
             return [:]
         }
         
@@ -115,7 +120,7 @@ extension HomeConsumption {
         return result
     }
     
-    func refreshPrices() async throws {
+    func refreshPrices(force: Bool = false) async throws {
         guard
             let location = self.associatedLocation,
             let serviceName = location.powerPriceServiceName,
@@ -128,24 +133,89 @@ extension HomeConsumption {
             return
         }
         
-        var prices = self.prices ?? HomeConsumption.PowerPrices(
-            currency: UserSettings.shared.currencyIdentifier,
-            pricesIncludeVAT: serviceType.includingVAT,
-            granularity: serviceType.granularity,
-            timeZone: timeZone,
-            prices: [:]
-        )
+        let expectedCurrency = UserSettings.shared.currencyIdentifier
+        let existingPrices = self.prices
+        let metadataChanged = existingPrices.map {
+            $0.currency != expectedCurrency
+                || $0.granularity.rawValue != serviceType.granularity.rawValue
+                || $0.timeZoneIdentifier != timeZone.identifier
+        } ?? true
+        let shouldReplace = force || metadataChanged
         
-        let updatedPriceBlocks = try await costPerKWh(
-            startTime: validFrom,
-            endTime: validUntil,
-            resolutionMinutes: serviceType.granularity.resolutionMinutes
-        )
-        try await prices.updatePrices(
-            updatedPriceBlocks,
-            homeConsumptionValidFromUTC: validFrom,
-            homeConsumptionValidToUTC: validUntil
-        )
-        self.prices = prices
+        let rangesToFetch: [(start: Date, end: Date)]
+        if shouldReplace {
+            rangesToFetch = [(start: validFrom, end: validUntil)]
+        } else {
+            let existingTimestamps: Set<Date>
+            if let storedPrices = existingPrices?.prices {
+                existingTimestamps = Set(storedPrices.keys)
+            } else {
+                existingTimestamps = []
+            }
+            var missingRanges = [(start: Date, end: Date)]()
+            var currentMissingStart: Date?
+            var currentDate = validFrom
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            
+            while currentDate < validUntil {
+                let nextDate = currentDate.addingPeriod(serviceType.granularity, calendar: calendar) ?? validUntil
+                if existingTimestamps.contains(currentDate) {
+                    if let missingStart = currentMissingStart {
+                        missingRanges.append((start: missingStart, end: currentDate))
+                        currentMissingStart = nil
+                    }
+                } else if currentMissingStart == nil {
+                    currentMissingStart = currentDate
+                }
+                
+                guard nextDate > currentDate else { break }
+                currentDate = nextDate
+            }
+            if let currentMissingStart {
+                missingRanges.append((start: currentMissingStart, end: validUntil))
+            }
+            rangesToFetch = missingRanges
+        }
+        
+        guard !rangesToFetch.isEmpty else { return }
+        
+        var updatedPrices = shouldReplace
+            ? HomeConsumption.PowerPrices(
+                currency: expectedCurrency,
+                pricesIncludeVAT: serviceType.includingVAT,
+                granularity: serviceType.granularity,
+                timeZone: timeZone,
+                prices: [:]
+            )
+            : (existingPrices ?? HomeConsumption.PowerPrices(
+                currency: expectedCurrency,
+                pricesIncludeVAT: serviceType.includingVAT,
+                granularity: serviceType.granularity,
+                timeZone: timeZone,
+                prices: [:]
+            ))
+        var fetchedPriceBlocks = [Date: [CostDTO]]()
+        for range in rangesToFetch {
+            let priceBlocks = try await costPerKWh(
+                startTime: range.start,
+                endTime: range.end,
+                resolutionMinutes: serviceType.granularity.resolutionMinutes,
+                priceConfiguration: updatedPrices
+            )
+            fetchedPriceBlocks.merge(priceBlocks) { _, new in new }
+        }
+        
+        if shouldReplace {
+            try await updatedPrices.updatePrices(
+                fetchedPriceBlocks,
+                homeConsumptionValidFromUTC: validFrom,
+                homeConsumptionValidToUTC: validUntil
+            )
+        } else {
+            updatedPrices.appendPrices(fetchedPriceBlocks)
+        }
+        self.prices = updatedPrices
     }
+
 }

@@ -55,6 +55,10 @@ struct HomeConsumptionEditor: View {
             && selectedLocation?.powerConsumptionConfiguration != nil
     }
     
+    private var powerPriceIsConfigured: Bool {
+        selectedLocation?.powerPriceServiceName != nil
+    }
+    
     var body: some View {
         Form {
             TextField("Name", text: $name)
@@ -77,43 +81,6 @@ struct HomeConsumptionEditor: View {
                     .keyboardType(.decimalPad)
                     .multilineTextAlignment(.trailing)
                 Text(consumption.unit.symbol)
-            }
-            
-            Section(header: Text("Real-time consumption")) {
-                // Connect to ElOverblik and get the data from the API
-                HStack {
-                    Button("Update consumption") {
-                        if let savedHomeConsumption = homeConsumption {
-                            // Refresh configured external data without delaying the save or navigation.
-                            Task { @MainActor in
-                                await refreshConsumptions(for: savedHomeConsumption, mergePolicy: .replaceAll)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(powerConsumptionIsConfigured ? .blue : .gray)
-                    .disabled(!powerConsumptionIsConfigured || homeConsumption == nil)
-                    
-                    Spacer()
-                    
-                    Button {
-                        showingConsumptionConfig = true
-                    } label: {
-                        Image(systemName: "gearshape.fill")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(selectedLocation == nil ? .gray : .blue)
-                    .disabled(selectedLocation == nil)
-                    .sheet(isPresented: $showingConsumptionConfig) {
-                        if let location = selectedLocation {
-                            PowerConsumptionConfigurator(location: location)
-                        } else {
-                            Text("Select a location before configuring power consumption.")
-                                .italic()
-                                .padding()
-                        }
-                    }
-                }
             }
             
             // Related directly linked charging sessions
@@ -215,6 +182,55 @@ struct HomeConsumptionEditor: View {
                         }
                     }
                 }
+            }
+            
+            Section(header: Text("Real-time data")) {
+                // Real-time consumptions
+                HStack {
+                    Button("Update consumption") {
+                        if let savedHomeConsumption = homeConsumption {
+                            // Refresh configured external data without delaying the save or navigation.
+                            Task { @MainActor in
+                                await refreshConsumptions(for: savedHomeConsumption, mergePolicy: .replaceAll)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(powerConsumptionIsConfigured ? .blue : .gray)
+                    .disabled(!powerConsumptionIsConfigured || homeConsumption == nil)
+                    
+                    Spacer()
+                    
+                    Button {
+                        showingConsumptionConfig = true
+                    } label: {
+                        Image(systemName: "gearshape.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(selectedLocation == nil ? .gray : .blue)
+                    .disabled(selectedLocation == nil)
+                    .sheet(isPresented: $showingConsumptionConfig) {
+                        if let location = selectedLocation {
+                            PowerConsumptionConfigurator(location: location)
+                        } else {
+                            Text("Select a location before configuring power consumption.")
+                                .italic()
+                                .padding()
+                        }
+                    }
+                }
+            
+                // Real-time prices
+                Button("Refresh prices") {
+                    if let savedHomeConsumption = homeConsumption {
+                        Task { @MainActor in
+                            await refreshPrices(for: savedHomeConsumption, force: true)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(powerPriceIsConfigured ? .blue : .gray)
+                .disabled(!powerPriceIsConfigured || homeConsumption == nil)
             }
             
             if let homeConsumption {
@@ -363,9 +379,9 @@ struct HomeConsumptionEditor: View {
     }
 
     @MainActor
-    private func refreshPrices(for homeConsumption: HomeConsumption) async {
+    private func refreshPrices(for homeConsumption: HomeConsumption, force: Bool = false) async {
         do {
-            try await homeConsumption.refreshPrices()
+            try await homeConsumption.refreshPrices(force: force)
             try modelContext.save()
         } catch {
             debugPrint("Failed to update prices for '\(homeConsumption.name)': \(error.localizedDescription)")

@@ -235,6 +235,14 @@ final class HomeConsumption: Comparable {
             self.prices = prices
         }
 
+        mutating func appendPrices(_ priceBlocks: [Date: [CostDTO]]) {
+            var prices = prices ?? [:]
+            for (timestamp, priceBlock) in priceBlocks where prices[timestamp] == nil {
+                prices[timestamp] = priceBlock
+            }
+            self.prices = prices
+        }
+
         private func priceConsideringVAT(for price: CostDTO) -> CostDTO {
             let includingVAT =  UserSettings.shared.displayGrossPrices
             if includingVAT && !self.pricesIncludeVAT {
