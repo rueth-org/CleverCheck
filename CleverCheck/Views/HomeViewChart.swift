@@ -271,17 +271,19 @@ struct HomeViewChart: View {
         return noFiltersOn
     }
     
-    private func displayColors(for input: [any GraphItem]) -> [Color] {
-        var returnColors = [Color]()
-        for item in input {
-            returnColors.append(item.displayColor.toColor())
-        }
-        return returnColors
+    private func displayScale(for types: [HomeConsumption.ConsumptionType]) -> (domain: [String], range: [Color]) {
+        let presentTypes = Set(types)
+        let orderedTypes = HomeConsumption.ConsumptionType.allCases.filter { presentTypes.contains($0) }
+        return (
+            domain: orderedTypes.map { NSLocalizedString($0.rawValue, comment: "") },
+            range: orderedTypes.map { $0.color().toColor() }
+        )
     }
     
     @ViewBuilder
     private func consumptionBarChart(_ data: [PeriodData], _ sortedData: [PeriodData]) -> some View {
         // Compute aggregated sums from the single captured data set
+        let scale = displayScale(for: sortedData.map(\.consumptionType))
         let aggregatedEnergySumsLocal: [(timeKey: String, sum: Double)] = {
             let grouped = Dictionary(grouping: sortedData) { $0.displayKey }
             return grouped.map { key, values in
@@ -311,7 +313,7 @@ struct HomeViewChart: View {
                     
                 }
                 .chartYAxisLabel(UserSettings.shared.energyUnitSymbol)
-                .chartForegroundStyleScale(range: displayColors(for: sortedData))
+                .chartForegroundStyleScale(domain: scale.domain, range: scale.range)
                 .chartLegend(.visible)
                 .chartOverlay { proxy in
                     readTappedPosition(proxy, aggregatedSums: aggregatedEnergySumsLocal, data: data)
@@ -338,6 +340,7 @@ struct HomeViewChart: View {
 
             // Aggregate filteredHomeData by dataType so the sector chart shows two sectors
             let unit = UserSettings.shared.energyUnit
+            let scale = displayScale(for: filteredHomeData.map(\.consumptionType))
             let grouped = Dictionary(grouping: filteredHomeData, by: { $0.consumptionType })
             let aggregated: [AggregatedData] = grouped.map { (key, values) in
                 let total = values.reduce(0.0) { acc, item in
@@ -369,7 +372,7 @@ struct HomeViewChart: View {
                             .cornerRadius(5)
                     }
                 }
-                .chartForegroundStyleScale(range: displayColors(for: aggregated))
+                .chartForegroundStyleScale(domain: scale.domain, range: scale.range)
                 .chartBackground { chartProxy in
                     GeometryReader { geometry in
                         if let anchor = chartProxy.plotFrame {
@@ -390,6 +393,7 @@ struct HomeViewChart: View {
     @ViewBuilder
     private func costBarChart(_ data: [PeriodData], _ sortedData: [PeriodData]) -> some View {
         // Compute aggregated cost sums from the single captured data set
+        let scale = displayScale(for: sortedData.map(\.consumptionType))
         let aggregatedCostSumsLocal: [(timeKey: String, sum: Double)] = {
             let currency = UserSettings.shared.currencyIdentifier
             let grouped = Dictionary(grouping: sortedData) { $0.displayKey }
@@ -420,7 +424,7 @@ struct HomeViewChart: View {
                     
                 }
                 .chartYAxisLabel(UserSettings.shared.currencyIdentifier)
-                .chartForegroundStyleScale(range: displayColors(for: sortedData))
+                .chartForegroundStyleScale(domain: scale.domain, range: scale.range)
                 .chartLegend(.visible)
                 .chartOverlay { proxy in
                     readTappedPosition(proxy, aggregatedSums: aggregatedCostSumsLocal, data: data)
@@ -447,6 +451,7 @@ struct HomeViewChart: View {
 
             // Aggregate filteredHomeData by dataType so the sector chart shows two sectors
             let currency = UserSettings.shared.currencyIdentifier
+            let scale = displayScale(for: filteredHomeData.map(\.consumptionType))
             let grouped = Dictionary(grouping: filteredHomeData, by: { $0.consumptionType })
             let aggregated: [AggregatedData] = grouped.map { (key, values) in
                 let total = values.reduce(0.0) { acc, item in
@@ -478,7 +483,7 @@ struct HomeViewChart: View {
                             .cornerRadius(5)
                     }
                 }
-                .chartForegroundStyleScale(range: displayColors(for: aggregated))
+                .chartForegroundStyleScale(domain: scale.domain, range: scale.range)
                 .chartBackground { chartProxy in
                     GeometryReader { geometry in
                         if let anchor = chartProxy.plotFrame {
